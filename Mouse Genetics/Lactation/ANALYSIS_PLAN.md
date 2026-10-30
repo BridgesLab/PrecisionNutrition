@@ -1,6 +1,6 @@
 # Mammary *Lipg* / *Mfsd2a* expression and milk DHA: analysis plan
 
-*Status (30 Oct 2026): TSC is ready for analysis; OXTR is waiting on milk lipids. See [Data status](#data-status).*
+*Status (30 Oct 2026): TSC is ready for individual-level analysis. OXTR is ready as a group-level contrast (RNA and milk come from different dams). See [Data status](#data-status).*
 
 ## Question
 
@@ -20,25 +20,26 @@ from the lab point to peripheral synthesis.
 
 ## Studies
 
-RNA and milk lipids come from the **same individuals** in every study, so all
-analyses use individual-level data.
+In most studies RNA and milk lipids come from the **same individuals**, so those
+studies enter as individual-level data. **OXTR is the exception:** the sequenced
+dams are not the dams whose milk was profiled, so OXTR contributes only a
+group-level contrast (see [Contrast-level analysis](#contrast-level-analysis-all-studies)).
 
 | Study | Species | RNA | Lipid method | Total fat | DHA | *Mfsd2a* | n |
 |---|---|---|---|---|---|---|---|
 | TSC | mouse | bulk tissue (GSE175620) | GC-MS | ↑ | **↑** | no change | 10 paired (5 KO, 5 WT) |
-| OXTR | mouse | snRNA → pseudobulk (GSE289680) | lipidomics | ↓ | ↓ | no change | 4/group |
+| OXTR | mouse | snRNA → pseudobulk (GSE289680) | lipidomics | ↓ | mol% **↑**, absolute ↓ | no change | **not paired**: RNA 4 + 4; milk 5 KO + 6 flox (546 excluded) |
 | ATGL | mouse | **not sequenced** | lipidomics | ↓ | to sum | — | 3–4/group |
 | HFD | mouse | bulk tissue (GSE176118; HFD × metformin) | GC-MS | ↓ | ↓ | TBD | 4/group, 4 groups |
 | WFD | mouse | **not sequenced** | GC-MS | ? | ↓ | — | 3–4/group |
 | Body fat | mouse | bulk tissue | GC-MS | TBD | TBD | TBD | 3–4/group |
-| GDM | human | milk-shed MECs | lipidomics + **plasma FA** | no change | ↓ | ↓ | ~20 vs 20 |
-| Elevated BMI | human | milk-shed MECs? | GC-MS | no change | ↓ | TBD | ? |
-| Elevated glucose | human | milk-shed MECs? | GC-MS | no change | ↓ | TBD | ? |
+| IMAGE-GDM | human | milk-shed MECs | lipidomics + **plasma FA** | no change | ↓ with GDM, BMI and glucose | ↓ | ~20 GDM vs 20 control |
 
 **The contrasts help each other:**
-- TSC is the only model where DHA goes up.
-- GDM, BMI and glucose lower DHA with **no change in total fat**.
-- OXTR, ATGL and HFD lower both total fat and DHA.
+- TSC raises DHA mol% with no change in *Mfsd2a*.
+- OXTR raises DHA mol% while total fat falls, with no change in *Mfsd2a*.
+- In IMAGE-GDM, GDM, BMI and glucose lower DHA with **no change in total fat**.
+- ATGL and HFD lower both total fat and DHA.
 
 That spread is what lets "DHA-specific" genes be separated from "milk-fat output"
 genes.
@@ -61,9 +62,12 @@ Holm correction across the two primary genes, within each arm.
   endothelium is under-sampled (81 nuclei in total). Summed per animal it has
   7–41 counts, which is borderline but usable. Bulk tissue RNA is the better
   *Lipg* readout.
-- **Neither gene changes in the OXTR KO.** Epithelial *Mfsd2a* is +0.03,
-  p = 0.38. OXTR therefore looks like a **supply-side** DHA loss, a useful
-  contrast with GDM.
+- **Neither gene changes significantly in the OXTR KO.** In epithelial
+  pseudobulk (log2 CPM, Welch t), *Mfsd2a* is +0.33 (p = 0.24) and *Lipg* +0.06
+  (p = 0.91). *Btn1a1* is −0.71 (p = 0.08), in line with lower milk fat. DHA
+  mol% rises 1.66-fold (p = 0.01). So OXTR is a DHA-enrichment contrast that
+  the uptake genes do not obviously explain: a useful test of specificity, and a
+  possible point against the hypothesis.
 
 ## Outcomes
 
@@ -91,13 +95,19 @@ Absolute DHA adjusted for total fat is reported as a secondary outcome.
 summed across species. Expression is z-scored within each study, so slopes mean
 "SD change in DHA per SD of expression". Platform is tested as a moderator.
 
-## Analysis: two arms
+## Analysis: two individual-level arms plus a contrast-level analysis
 
 The mouse studies are too small (6–8 animals) for a slope each, and the human
-study is the only one with plasma. So the analysis runs as two arms, and the main
-claim is that both species agree.
+study is the only one with plasma. So the individual-level analysis runs as two
+arms, and the main claim is that both species agree. A contrast-level analysis
+then uses every study, including those without paired animals.
 
-### Arm 1: Human GDM (n ≈ 40)
+### Arm 1: Human, IMAGE-GDM (n ≈ 40)
+
+IMAGE-GDM is one cohort with milk-cell RNA, milk lipidomics and plasma fatty
+acids from people with and without GDM. BMI and glucose are measured in the
+same participants, so they are covariates within this arm, not separate
+studies.
 
 1. **Descriptive: compare plasma and milk DHA, GDM vs control.**
    - Plasma unchanged but milk ↓ means a **transfer defect** at the gland,
@@ -109,12 +119,18 @@ claim is that both species agree.
 4. **Attenuation (secondary):** does gene expression account for part of the
    GDM effect on milk DHA, given plasma DHA? Bootstrap CI; this is not a formal
    mediation claim.
+5. **BMI and glucose (secondary):** replace GDM with continuous BMI or glucose
+   (e.g. fasting or OGTT 2-h glucose) in models 2 and 4. Because GDM, BMI and
+   glucose are correlated, report them as alternative exposures, not in one
+   model.
 
 Power: n = 40 with 2–3 covariates gives ~80% power to detect a partial r ≈ 0.44.
 
-### Arm 2: Mouse, pooled (~30–40 animals across ~5 studies)
+### Arm 2: Mouse, pooled (~25–35 paired animals)
 
-One model across all mice:
+Studies with paired animals only (TSC, HFD, body fat, and ATGL/WFD if their RNA
+or qPCR comes from the milked dams). OXTR is **not** in this model. One model
+across all mice:
 
 - **Frequentist:** `lmer(log(DHA%) ~ z(gene) + study + (0 + z(gene) | study))`.
   If the random slope is singular, fall back to a common slope with study
@@ -129,6 +145,36 @@ One model across all mice:
   epithelial fraction, deconvolved from the snRNA reference.
 
 Power: ~80% for a pooled r ≈ 0.5.
+
+### Contrast-level analysis (all studies)
+
+Each perturbation contributes one contrast: the gene's log fold change (with
+its SE) and the log ratio of DHA mol% (with its SE), each estimated within the
+study. This is the only way OXTR enters, and it also admits ATGL or WFD if
+their RNA or qPCR comes from different dams than their milk.
+
+- **Contrasts:** TSC KO vs WT; OXTR KO vs flox; HFD vs NCD and metformin vs
+  control (main effects of the 2 × 2); ATGL and WFD if available; GDM vs
+  control in IMAGE-GDM.
+- **Model:** a meta-regression of the DHA log ratio on the gene log fold change,
+  weighted by inverse variance, with measurement error in both axes handled in
+  brms (`me()` or latent true values) or as a Deming-type sensitivity analysis:
+
+  ```r
+  brm(dha_lr | se(dha_se) ~ me(gene_lfc, gene_se), data = contrasts)
+  ```
+
+- **Caveats:**
+  - About 6–8 points, so this is supporting evidence, not the primary test.
+  - It is ecological. A between-contrast slope need not equal the within-animal
+    slope, so it is reported beside Arms 1 and 2, not pooled with them.
+  - Contrasts from the same study (the HFD 2 × 2) share controls; use a study
+    random intercept or keep only one contrast per study as a sensitivity
+    analysis.
+- **What to expect:** TSC and OXTR both raise DHA mol% without a clear
+  *Mfsd2a* change, so the contrast-level slope may be flat. If so, that points
+  to supply-side DHA changes in the mouse models, which itself argues for the
+  plasma-adjusted human arm as the cleaner test of uptake.
 
 ### Combining the arms
 
@@ -152,7 +198,9 @@ This is underpowered and pooled only.
 
 - Leave one study out, with TSC first because it is the only DHA-up model.
 - OXTR mouse 546: **excluded from the primary analysis**, matching the
-  published analysis (outlier). Including it is a sensitivity analysis.
+  published analysis (outlier). Including it is a sensitivity analysis of the
+  OXTR contrast.
+- OXTR snRNA vs whole-tissue pseudobulk for the OXTR contrast.
 - Species-specific estimates.
 - Influence diagnostics within the small mouse studies.
 - *Btn1a1* should track total fat, not DHA%.
@@ -177,7 +225,7 @@ reports readiness.
   - Milk DHA is 0.49–0.97 mol%; the KO mean is 0.74 vs 0.52 in WT.
   - *Lipg* has 74–252 counts and *Mfsd2a* 485–1,818 counts per sample.
 
-### OXTR: RNA ready, waiting on milk lipids
+### OXTR: ready as a group-level contrast
 - **RNA:** GSE289680, one 10x run of 8 hashtag-multiplexed dams (4 flox,
   4 adipocyte *Oxtr* KO).
   - GEO has no per-nucleus animal or cell-type labels, so these come from
@@ -190,17 +238,23 @@ reports readiness.
 - **Checks:** all RNA checks pass.
   - *Mfsd2a* has 176–482 counts per dam.
   - *Lipg* has 7–41 counts per dam, with 7 of 8 dams at ≥ 10.
-- **Needed:** per-dam milk lipidomics (total DHA, PC-DHA, the specificity FAs and
-  total fat), keyed to `Mm_mammary_WT_01` … `Mm_mammary_Oxtr-KO_04` or to an
-  ID key.
+- **Milk lipids:** structural lipidomics for 12 dams (532–554), cleaned by
+  `clean_oxtr_lipids.qmd` into `data/OXTR/lipids.csv`.
+- **Not paired:** the milked dams (532–554) are different animals from the
+  sequenced dams. The manifest sets `linkage = group`, and
+  `metadata/OXTR_samples.csv` gives each RNA sample's group with the lipid
+  table's labels (WT = flox).
+- **Checks:** linkage passes at group level (RNA 4 KO / 4 flox; milk 5 KO / 6
+  flox without 546). DHA mol% is 8.2 in KO vs 5.1 in flox.
+- **Still useful:** the milk collection day.
 
 ### Other studies
 - **HFD × metformin:** RNA is built (GSE176118, 16 samples). Needs milk lipids
   and a key from libraries (`1422-HS-n`) to mouse IDs.
 - **Body fat:** confirm whether this is the GSE176118 mice, with maternal body
   fat as a covariate.
-- **GDM:** GEO accession for the milk-cell RNA; lipid and plasma tables kept
-  outside git.
+- **IMAGE-GDM:** GEO accession for the milk-cell RNA; lipid, plasma and
+  covariate tables (GDM status, BMI, glucose) kept outside git.
 - **ATGL, WFD:** not sequenced. ATGL would add a third PC-DHA study. Checking
   whether RNAseq or qPCR (*Lipg*, *Mfsd2a*, *Btn1a1* plus reference genes) is
   feasible. qPCR would enter as ΔCt, z-scored within study like the other
@@ -211,9 +265,10 @@ reports readiness.
 1. Are *LIPG* and *MFSD2A* detected in the GDM milk-cell RNA?
 2. ~~Is *Lipg* detected in the bulk mouse data?~~ Yes: in TSC and HFD bulk
    tissue it has 21–259 counts per sample, so it stays a primary gene.
-3. Are the elevated-BMI and elevated-glucose groups part of the GDM cohort? If
-   so, they become continuous covariates in Arm 1, not separate studies.
-4. Do the lipidomics panels include PE-DHA or TG-DHA species?
+3. ~~Are the elevated-BMI and elevated-glucose groups part of the GDM cohort?~~
+   Yes: all three are IMAGE-GDM, so BMI and glucose are covariates in Arm 1.
+4. Which glucose measure to use in IMAGE-GDM (fasting, OGTT 2-h, HbA1c)?
+5. Do the lipidomics panels include PE-DHA or TG-DHA species?
 
 ## Possible extensions
 

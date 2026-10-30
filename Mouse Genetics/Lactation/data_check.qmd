@@ -20,8 +20,11 @@ to-do list of what is still needed. Re-render it each time new data arrive.
 
 **Analysis it feeds.**
 
-- **Human GDM arm:** `log milk DHA ~ gene + log plasma DHA + GDM`.
-- **Mouse arm:** all mouse studies pooled, `log DHA% ~ gene + study`.
+- **Human arm (IMAGE-GDM):** `log milk DHA ~ gene + log plasma DHA + GDM`.
+- **Mouse arm:** mouse studies with paired animals pooled, `log DHA% ~ gene + study`.
+- **Contrast level:** every study, including those where RNA and milk come from
+  different animals (`linkage = group`, e.g. OXTR): DHA log ratio vs gene log
+  fold change.
 - **Genes:** *Lipg*, *Mfsd2a* (primary); *Btn1a1* (total-fat positive control).
 
 ## Data format
@@ -35,9 +38,11 @@ to-do list of what is still needed. Re-render it each time new data arrive.
 | `sample_type` | `bulk_tissue`, `snRNA_pseudobulk` or `milk_cells` |
 | `lipid_method` | `GCMS` or `lipidomics` |
 | `sequenced` | `TRUE` / `FALSE` (`NA` if unknown) |
+| `linkage` | `individual` (RNA and lipids from the same animals) or `group` (different animals; group-level contrast only) |
 | `rna_path` | count matrix: genes in rows (first column = gene symbol), samples in columns; `.csv`, `.tsv` or `.rds` |
 | `lipid_path` | lipid table, one row per individual (see below) |
 | `id_key_path` | optional; two columns `rna_id`, `lipid_id`, when the RNA and lipid IDs differ |
+| `rna_samples_path` | `group` linkage only; two columns `rna_id`, `group`, with the same group labels as the lipid table |
 | `has_plasma` | `TRUE` if plasma fatty acids exist for this study |
 
 **Lipid table** (template: `data/templates/lipids_template.csv`). One row per
@@ -350,6 +355,7 @@ check_linkage <- function(st, counts, lipids) {
     return(list(checks = chk(s, "Linkage", "RNA-lipid pairing", "SKIP",
                              "needs both RNA and lipid data"),
                 paired = NULL))
+  if (identical(st$linkage, "group")) return(check_group_linkage(st, counts, lipids))
 
   rna_ids <- colnames(counts)
   if (file_ok(st$id_key_path)) {
@@ -383,6 +389,41 @@ check_linkage <- function(st, counts, lipids) {
 
   paired <- lipids |> filter(rna_id %in% matched)
   list(checks = bind_rows(out), paired = paired)
+}
+
+# RNA and lipids from different individuals: the study contributes one
+# group contrast (gene log fold change vs DHA log ratio), not paired animals
+check_group_linkage <- function(st, counts, lipids) {
+  s <- st$study
+  if (!file_ok(st$rna_samples_path))
+    return(list(checks = chk(s, "Linkage", "RNA sample groups", "FAIL",
+                             "group linkage needs rna_samples_path (rna_id, group)"),
+                paired = NULL))
+
+  rna_grp <- read_csv(st$rna_samples_path, show_col_types = FALSE,
+                      col_types = cols(.default = col_character())) |>
+    filter(rna_id %in% colnames(counts))
+  lip_n <- lipids |> filter(!coalesce(as.logical(excluded_upstream), FALSE)) |> count(group)
+  rna_n <- rna_grp |> count(group)
+  n_tab <- full_join(rna_n, lip_n, by = "group", suffix = c("_rna", "_lipid")) |>
+    mutate(across(starts_with("n_"), ~ coalesce(.x, 0L)))
+
+  unmatched <- n_tab$group[n_tab$n_rna == 0 | n_tab$n_lipid == 0]
+  min_n     <- min(c(n_tab$n_rna, n_tab$n_lipid))
+
+  out <- list(
+    chk(s, "Linkage", "RNA-lipid pairing", "INFO",
+        "different individuals: group-level contrast only"),
+    chk(s, "Linkage", "group labels match",
+        if (length(unmatched) || nrow(n_tab) < 2) "FAIL" else "PASS",
+        if (length(unmatched)) paste("only in one table:", paste(unmatched, collapse = ", "))
+        else paste(n_tab$group, collapse = " vs ")),
+    chk(s, "Linkage", "n per group (RNA / lipid)",
+        if (min_n >= thr$min_paired_per_group) "PASS" else "FAIL",
+        paste(sprintf("%s = %d / %d", n_tab$group, n_tab$n_rna, n_tab$n_lipid),
+              collapse = "; "))
+  )
+  list(checks = bind_rows(out), paired = NULL)
 }
 ```
 

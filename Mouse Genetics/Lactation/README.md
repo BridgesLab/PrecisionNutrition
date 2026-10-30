@@ -1,7 +1,7 @@
 # Lactation: mammary DHA uptake meta-analysis
 
 Tests whether mammary expression of the LPC-DHA uptake pathway (*Lipg* →
-*Mfsd2a*) predicts milk DHA, across mouse models and a human GDM cohort.
+*Mfsd2a*) predicts milk DHA, across mouse models and the human IMAGE-GDM cohort.
 See [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) for the design.
 
 ## Files
@@ -11,6 +11,7 @@ See [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) for the design.
 | `ANALYSIS_PLAN.md` | Study design, models and outstanding questions |
 | `get_geo_data.qmd` | Downloads public data (GEO, plus the TSC milk lipids from TissueSpecificTscKnockouts) and builds gene-level counts and lipid tables in `data/` |
 | `data_check.qmd` | Checks every study's RNA and lipid data; reports PASS / WARN / FAIL / MISSING and a to-do list |
+| `clean_oxtr_lipids.qmd` | Turns the OXTR milk lipidomics workbook into one row per dam (`data/OXTR/lipids.csv`, tracked) |
 | `export_oxtr_annotations.qmd` | One-off: exports per-nucleus animal and cell-type labels from the OXTR Seurat object, which GEO lacks |
 | `metadata/` | Tracked sample keys and annotations (GEO accession → mouse ID; OXTR nucleus labels) |
 | `data/studies_manifest.csv` | One row per study: species, sample type, lipid method, file paths |
@@ -22,7 +23,7 @@ See [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) for the design.
 |---|---|---|---|
 | TSC (adipocyte *Tsc1* KO) | GSE175620 | mammary gland, bulk | GC-MS, from BridgesLab/TissueSpecificTscKnockouts |
 | HFD × metformin | GSE176118 | mammary gland, bulk | to be supplied |
-| OXTR (adipocyte *Oxtr* KO) | GSE289680 | mammary gland, snRNA | to be supplied |
+| OXTR (adipocyte *Oxtr* KO) | GSE289680 | mammary gland, snRNA | lipidomics, `clean_oxtr_lipids.qmd`; different dams from the RNA, so group-level only |
 
 ## Running
 

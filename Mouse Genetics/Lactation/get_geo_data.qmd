@@ -293,6 +293,19 @@ write_counts(oxtr_whole, "data/OXTR/rna_counts_whole_tissue.csv")
 oxtr_epi[c("Lipg", "Mfsd2a", "Btn1a1"), ]
 ```
 
+The sequenced dams are **not** the dams whose milk was profiled, so OXTR links
+RNA and lipids by group, not by animal. This table gives each RNA sample's
+group, using the same labels as `data/OXTR/lipids.csv` (WT = *Oxtr*-flox).
+
+```{r oxtr-samples}
+oxtr_samples <- annot |>
+  distinct(rna_id = animal, genotype) |>
+  mutate(group = recode(genotype, WT = "flox")) |>
+  arrange(rna_id)
+write_csv(oxtr_samples, file.path(meta_dir, "OXTR_samples.csv"))
+oxtr_samples
+```
+
 ## Candidate genes across studies
 
 ```{r candidates}

@@ -29,9 +29,9 @@ group-level contrast (see [Contrast-level analysis](#contrast-level-analysis-all
 |---|---|---|---|---|---|---|---|
 | TSC | mouse | bulk tissue (GSE175620) | GC-MS | ↑ | **↑** | no change | 10 paired (5 KO, 5 WT) |
 | OXTR | mouse | snRNA → pseudobulk (GSE289680) | lipidomics | ↓ | mol% **↑**, absolute ↓ | no change | **not paired**: RNA 4 + 4; milk 5 KO + 6 flox (546 excluded) |
-| ATGL | mouse | **not sequenced** | lipidomics | ↓ | to sum | — | 3–4/group |
+| ATGL | mouse | **validation** (qPCR later) | lipidomics | ↓ | to sum | — | 3–4/group |
 | HFD | mouse | bulk tissue (GSE176118; HFD × metformin) | GC-MS | ↓ | ↓ | TBD | 4/group, 4 groups |
-| WFD | mouse | **not sequenced** | GC-MS | ? | ↓ | — | 3–4/group |
+| WFD | mouse | **validation** (qPCR later) | GC-MS | ? | ↓ | — | 3–4/group |
 | Body fat | mouse | bulk tissue | GC-MS | TBD | TBD | TBD | 3–4/group |
 | IMAGE-GDM | human | milk-shed MECs | lipidomics + **plasma FA** | no change | ↓ with GDM, BMI and glucose | ↓ | ~20 GDM vs 20 control |
 
@@ -39,7 +39,7 @@ group-level contrast (see [Contrast-level analysis](#contrast-level-analysis-all
 - TSC raises DHA mol% with no change in *Mfsd2a*.
 - OXTR raises DHA mol% while total fat falls, with no change in *Mfsd2a*.
 - In IMAGE-GDM, GDM, BMI and glucose lower DHA with **no change in total fat**.
-- ATGL and HFD lower both total fat and DHA.
+- HFD lowers both total fat and DHA (as does ATGL, held out for validation).
 
 That spread is what lets "DHA-specific" genes be separated from "milk-fat output"
 genes.
@@ -75,7 +75,7 @@ Holm correction across the two primary genes, within each arm.
 |---|---|---|
 | Primary | log milk DHA, mol% of total FA | all with RNA |
 | Secondary | log absolute milk DHA, adjusted for total fat | all with RNA |
-| Secondary | log PC-DHA | lipidomics studies with RNA: OXTR, GDM (ATGL if sequenced) |
+| Secondary | log PC-DHA | lipidomics studies with RNA: OXTR, IMAGE-GDM |
 | Secondary | log LPC-DHA (the MFSD2A substrate) | OXTR (and other lipidomics panels that include it) |
 | Exploratory | PC-DHA ÷ total DHA (share of DHA in the phospholipid pool) | same |
 | Exploratory | transfer efficiency, milk DHA vs plasma DHA | GDM |
@@ -128,8 +128,8 @@ Power: n = 40 with 2–3 covariates gives ~80% power to detect a partial r ≈ 0
 
 ### Arm 2: Mouse, pooled (~25–35 paired animals)
 
-Studies with paired animals only (TSC, HFD, body fat, and ATGL/WFD if their RNA
-or qPCR comes from the milked dams). OXTR is **not** in this model. One model
+Studies with paired animals only (TSC, HFD, body fat). OXTR is **not** in this
+model, and ATGL/WFD are held out for validation. One model
 across all mice:
 
 - **Frequentist:** `lmer(log(DHA%) ~ z(gene) + study + (0 + z(gene) | study))`.
@@ -150,11 +150,10 @@ Power: ~80% for a pooled r ≈ 0.5.
 
 Each perturbation contributes one contrast: the gene's log fold change (with
 its SE) and the log ratio of DHA mol% (with its SE), each estimated within the
-study. This is the only way OXTR enters, and it also admits ATGL or WFD if
-their RNA or qPCR comes from different dams than their milk.
+study. This is the only way OXTR enters.
 
 - **Contrasts:** TSC KO vs WT; OXTR KO vs flox; HFD vs NCD and metformin vs
-  control (main effects of the 2 × 2); ATGL and WFD if available; GDM vs
+  control (main effects of the 2 × 2); GDM vs
   control in IMAGE-GDM.
 - **Model:** a meta-regression of the DHA log ratio on the gene log fold change,
   weighted by inverse variance, with measurement error in both axes handled in
@@ -193,6 +192,26 @@ estimate that reflects the heterogeneity.
 - If one gene absorbs the other, they are probably co-regulated markers.
 
 This is underpowered and pooled only.
+
+## Validation cohort: ATGL and WFD (decided 30 Oct 2026)
+
+ATGL and WFD have milk lipids but no RNA. They are **held out** of discovery
+and used afterwards to test its findings by qPCR on stored mammary tissue.
+
+- **What is tested:** only genes that come out of discovery (at most *Lipg*,
+  *Mfsd2a*, *Btn1a1*, plus anything from the exploratory analyses), with
+  reference genes chosen to be stable across the discovery RNAseq.
+- **Pre-specified before running qPCR:** for each gene, the expected direction
+  in each model and the expected DHA mol% slope from the discovery estimate.
+  Write these down in this plan and commit them before the qPCR is run.
+- **Analysis:** ΔCt, z-scored within study, entered as in Arm 2 if the
+  tissue and milk come from the same dams, otherwise as group contrasts. The
+  test is whether the validation slope is in the predicted direction and
+  inside the discovery prediction interval.
+- **Why these two:** ATGL changes total fat (like OXTR), and WFD lowers DHA by
+  diet (supply), so together they test whether a discovery association is
+  uptake-specific.
+- `data_check.qmd` will need a qPCR input type when the data arrive.
 
 ## Robustness
 
@@ -255,10 +274,9 @@ reports readiness.
   fat as a covariate.
 - **IMAGE-GDM:** GEO accession for the milk-cell RNA; lipid, plasma and
   covariate tables (GDM status, BMI, glucose) kept outside git.
-- **ATGL, WFD:** not sequenced. ATGL would add a third PC-DHA study. Checking
-  whether RNAseq or qPCR (*Lipg*, *Mfsd2a*, *Btn1a1* plus reference genes) is
-  feasible. qPCR would enter as ΔCt, z-scored within study like the other
-  platforms; `data_check.qmd` would need a qPCR input type.
+- **ATGL, WFD:** validation cohort (see above). Needed later: confirmation
+  that mammary tissue is stored, whether it is from the milked dams, and the
+  lipid files.
 
 ## Open questions
 

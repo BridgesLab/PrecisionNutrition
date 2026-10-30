@@ -155,7 +155,7 @@ status_levels <- c("FAIL", "MISSING", "WARN", "PASS", "INFO", "SKIP")
 check_rna <- function(st) {
   s <- st$study
   if (isFALSE(st$sequenced))
-    return(list(checks = chk(s, "RNA", "RNA available", "MISSING", "not sequenced yet"),
+    return(list(checks = chk(s, "RNA", "RNA available", "SKIP", "not sequenced (validation cohort; qPCR later)"),
                 counts = NULL))
   if (!file_ok(st$rna_path))
     return(list(checks = chk(s, "RNA", "RNA available", "MISSING",

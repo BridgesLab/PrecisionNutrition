@@ -1,6 +1,6 @@
 # Mammary *Lipg* / *Mfsd2a* expression and milk DHA: analysis plan
 
-*Status: design agreed; collecting data (October 2026).*
+*Status (30 Oct 2026): TSC is ready for analysis; OXTR is waiting on milk lipids. See [Data status](#data-status).*
 
 ## Question
 
@@ -25,10 +25,10 @@ analyses use individual-level data.
 
 | Study | Species | RNA | Lipid method | Total fat | DHA | *Mfsd2a* | n |
 |---|---|---|---|---|---|---|---|
-| TSC | mouse | bulk tissue | GC-MS | ↑ | **↑** | no change | 3–4/group |
-| OXTR | mouse | snRNA → pseudobulk | lipidomics | ↓ | ↓ | no change | 4/group |
+| TSC | mouse | bulk tissue (GSE175620) | GC-MS | ↑ | **↑** | no change | 10 paired (5 KO, 5 WT) |
+| OXTR | mouse | snRNA → pseudobulk (GSE289680) | lipidomics | ↓ | ↓ | no change | 4/group |
 | ATGL | mouse | **not sequenced** | lipidomics | ↓ | to sum | — | 3–4/group |
-| HFD | mouse | bulk tissue | GC-MS | ↓ | ↓ | TBD | 3–4/group |
+| HFD | mouse | bulk tissue (GSE176118; HFD × metformin) | GC-MS | ↓ | ↓ | TBD | 4/group, 4 groups |
 | WFD | mouse | **not sequenced** | GC-MS | ? | ↓ | — | 3–4/group |
 | Body fat | mouse | bulk tissue | GC-MS | TBD | TBD | TBD | 3–4/group |
 | GDM | human | milk-shed MECs | lipidomics + **plasma FA** | no change | ↓ | ↓ | ~20 vs 20 |
@@ -146,22 +146,57 @@ This is underpowered and pooled only.
 - Influence diagnostics within the small mouse studies.
 - *Btn1a1* should track total fat, not DHA%.
 
-## Data needed
+## Data status
 
-Run `data_check.qmd` for the current status. Outstanding items:
+Mouse data are built from public sources by `get_geo_data.qmd`; `data_check.qmd`
+reports readiness.
 
-- **GDM:** milk-cell counts; lipid table with plasma DHA; plasma–milk collection
-  timing; BMI, glucose and parity.
-- **OXTR:** per-animal milk lipidomics, plus a key from snRNA IDs to lipid IDs.
-- **TSC, HFD, body fat:** raw bulk counts and per-animal lipids.
-- **ATGL, WFD:** sequence the stored tissues. ATGL would add a third PC-DHA
-  study.
+### TSC: ready for analysis
+- **RNA:** GSE175620. Bulk mammary gland, PND16.5, 11 dams (6 KO, 5 WT). Salmon
+  transcripts were summed to genes with Ensembl GRCm38.101, the release the index
+  was built from.
+- **Key:** the GEO submission sheet in BridgesLab/TissueSpecificTscKnockouts maps
+  each library to a mouse ID (`metadata/TSC_id_key.csv`).
+- **Milk lipids:** GC-MS FAME from the same repo (commit `8a19ec8`), with no
+  cleaning steps. Includes DHA mol%, the specificity FAs and total FA (nmol).
+- **Total fat:** creamatocrit from batch 2 of the milk-fat file, which is the
+  same dams. The published milk-fat figure used batch 1, which is different dams.
+- **Pairing:** 10 dams (5 KO, 5 WT). Dam `7981` has RNA but no lipids.
+- **Checks:** all pass.
+  - Milk DHA is 0.49–0.97 mol%; the KO mean is 0.74 vs 0.52 in WT.
+  - *Lipg* has 74–252 counts and *Mfsd2a* 485–1,818 counts per sample.
+
+### OXTR: RNA ready, waiting on milk lipids
+- **RNA:** GSE289680, one 10x run of 8 hashtag-multiplexed dams (4 flox,
+  4 adipocyte *Oxtr* KO).
+  - GEO has no per-nucleus animal or cell-type labels, so these come from
+    `metadata/OXTR_cell_annotations.csv.gz`, exported from the published Seurat
+    object.
+  - Epithelial pseudobulk is built from the GEO matrix.
+- **Raw vs ambient-corrected counts:** GEO has raw Cell Ranger counts, while the
+  Seurat object was ambient-corrected. Milk-protein genes are therefore higher
+  from GEO. *Lipg* and *Mfsd2a* agree to within one count per dam.
+- **Checks:** all RNA checks pass.
+  - *Mfsd2a* has 176–482 counts per dam.
+  - *Lipg* has 7–41 counts per dam, with 7 of 8 dams at ≥ 10.
+- **Needed:** per-dam milk lipidomics (total DHA, PC-DHA, the specificity FAs and
+  total fat), keyed to `Mm_mammary_WT_01` … `Mm_mammary_Oxtr-KO_04` or to an
+  ID key.
+
+### Other studies
+- **HFD × metformin:** RNA is built (GSE176118, 16 samples). Needs milk lipids
+  and a key from libraries (`1422-HS-n`) to mouse IDs.
+- **Body fat:** confirm whether this is the GSE176118 mice, with maternal body
+  fat as a covariate.
+- **GDM:** GEO accession for the milk-cell RNA; lipid and plasma tables kept
+  outside git.
+- **ATGL, WFD:** not sequenced. ATGL would add a third PC-DHA study.
 
 ## Open questions
 
 1. Are *LIPG* and *MFSD2A* detected in the GDM milk-cell RNA?
-2. Is *Lipg* detected in the bulk mouse data? This decides whether it stays a
-   primary gene.
+2. ~~Is *Lipg* detected in the bulk mouse data?~~ Yes: in TSC and HFD bulk
+   tissue it has 21–259 counts per sample, so it stays a primary gene.
 3. Are the elevated-BMI and elevated-glucose groups part of the GDM cohort? If
    so, they become continuous covariates in Arm 1, not separate studies.
 4. Do the lipidomics panels include PE-DHA or TG-DHA species?

@@ -1,0 +1,31 @@
+# Lactation: mammary DHA uptake meta-analysis
+
+Tests whether mammary expression of the LPC-DHA uptake pathway (*Lipg* →
+*Mfsd2a*) predicts milk DHA, across mouse models and a human GDM cohort.
+See [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) for the design.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `ANALYSIS_PLAN.md` | Study design, models and outstanding questions |
+| `data_check.qmd` | Checks every study's RNA and lipid data; reports PASS / WARN / FAIL / MISSING and a to-do list |
+| `export_oxtr_pseudobulk.qmd` | Builds per-animal count matrices from the OXTR snRNAseq Seurat object |
+| `data/studies_manifest.csv` | One row per study: species, sample type, lipid method, file paths |
+| `data/templates/` | Column layout for lipid tables and RNA–lipid ID keys |
+
+## Data are not in git
+
+Everything under `data/` except the manifest and templates is git-ignored. That
+covers unpublished mouse data and human participant data. Keep data files
+locally in `data/<STUDY>/` and share them through the lab's usual storage.
+
+## Adding a study
+
+1. Put the raw count matrix (genes × samples, gene symbols in the first column)
+   and the lipid table (see `data/templates/lipids_template.csv`) in
+   `data/<STUDY>/`.
+2. Fill in `rna_path` and `lipid_path` in `data/studies_manifest.csv`. If the RNA
+   and lipid sample IDs differ, add a key (`rna_id,lipid_id`) and set
+   `id_key_path`.
+3. Render `data_check.qmd` and work through the to-do list.

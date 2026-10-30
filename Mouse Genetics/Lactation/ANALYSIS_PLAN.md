@@ -70,13 +70,22 @@ Holm correction across the two primary genes, within each arm.
 | Tier | Outcome | Studies |
 |---|---|---|
 | Primary | log milk DHA, mol% of total FA | all with RNA |
+| Secondary | log absolute milk DHA, adjusted for total fat | all with RNA |
 | Secondary | log PC-DHA | lipidomics studies with RNA: OXTR, GDM (ATGL if sequenced) |
+| Secondary | log LPC-DHA (the MFSD2A substrate) | OXTR (and other lipidomics panels that include it) |
 | Exploratory | PC-DHA ÷ total DHA (share of DHA in the phospholipid pool) | same |
 | Exploratory | transfer efficiency, milk DHA vs plasma DHA | GDM |
 | Specificity | AA, EPA, LA, oleate, palmitate | all |
 
 **Specificity prediction.** MFSD2A prefers long-chain PUFA LPCs, so slopes should
 rank DHA ≈ EPA > AA ≫ LA/oleate.
+
+**Why mol% is primary (decided 30 Oct 2026).** Several models change total milk
+fat directly: OXTR and ATGL through adipocyte lipolysis. In OXTR, DHA mol% goes
+up in the KO (8.2 vs 5.1) while absolute DHA goes down, because total TG falls
+about 3-fold. Mol% asks whether DHA is enriched relative to other fatty acids,
+which is the uptake question, and is not confounded by total fat output.
+Absolute DHA adjusted for total fat is reported as a secondary outcome.
 
 **Platforms.** GC-MS gives total DHA. Lipidomics gives PC-DHA plus total DHA
 summed across species. Expression is z-scored within each study, so slopes mean
@@ -142,6 +151,8 @@ This is underpowered and pooled only.
 ## Robustness
 
 - Leave one study out, with TSC first because it is the only DHA-up model.
+- OXTR mouse 546: **excluded from the primary analysis**, matching the
+  published analysis (outlier). Including it is a sensitivity analysis.
 - Species-specific estimates.
 - Influence diagnostics within the small mouse studies.
 - *Btn1a1* should track total fat, not DHA%.
@@ -190,7 +201,10 @@ reports readiness.
   fat as a covariate.
 - **GDM:** GEO accession for the milk-cell RNA; lipid and plasma tables kept
   outside git.
-- **ATGL, WFD:** not sequenced. ATGL would add a third PC-DHA study.
+- **ATGL, WFD:** not sequenced. ATGL would add a third PC-DHA study. Checking
+  whether RNAseq or qPCR (*Lipg*, *Mfsd2a*, *Btn1a1* plus reference genes) is
+  feasible. qPCR would enter as ΔCt, z-scored within study like the other
+  platforms; `data_check.qmd` would need a qPCR input type.
 
 ## Open questions
 

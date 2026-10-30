@@ -9,10 +9,27 @@ See [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) for the design.
 | File | What it does |
 |---|---|
 | `ANALYSIS_PLAN.md` | Study design, models and outstanding questions |
+| `get_geo_data.qmd` | Downloads public data (GEO, plus the TSC milk lipids from TissueSpecificTscKnockouts) and builds gene-level counts and lipid tables in `data/` |
 | `data_check.qmd` | Checks every study's RNA and lipid data; reports PASS / WARN / FAIL / MISSING and a to-do list |
-| `export_oxtr_pseudobulk.qmd` | Builds per-animal count matrices from the OXTR snRNAseq Seurat object |
+| `export_oxtr_annotations.qmd` | One-off: exports per-nucleus animal and cell-type labels from the OXTR Seurat object, which GEO lacks |
+| `metadata/` | Tracked sample keys and annotations (GEO accession → mouse ID; OXTR nucleus labels) |
 | `data/studies_manifest.csv` | One row per study: species, sample type, lipid method, file paths |
 | `data/templates/` | Column layout for lipid tables and RNA–lipid ID keys |
+
+## Public datasets
+
+| Study | GEO | Tissue | Lipids |
+|---|---|---|---|
+| TSC (adipocyte *Tsc1* KO) | GSE175620 | mammary gland, bulk | GC-MS, from BridgesLab/TissueSpecificTscKnockouts |
+| HFD × metformin | GSE176118 | mammary gland, bulk | to be supplied |
+| OXTR (adipocyte *Oxtr* KO) | GSE289680 | mammary gland, snRNA | to be supplied |
+
+## Running
+
+1. `export_oxtr_annotations.qmd`: only if `metadata/OXTR_cell_annotations.csv.gz`
+   needs regenerating (requires the Seurat object).
+2. `get_geo_data.qmd`: fetches and builds the data. Downloads are cached.
+3. `data_check.qmd`: checks readiness.
 
 ## Data are not in git
 

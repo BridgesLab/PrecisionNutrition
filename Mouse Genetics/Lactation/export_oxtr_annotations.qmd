@@ -1,0 +1,77 @@
+---
+title: "OXTR snRNAseq — cell annotations for the GEO matrix"
+author: "Dave Bridges"
+format:
+  html:
+    toc: true
+execute:
+  warning: false
+  message: false
+---
+
+## Purpose
+
+GEO (GSE289680) has the OXTR snRNAseq count matrix for one multiplexed 10x run
+of 8 animals. It does not have the per-nucleus animal assignment from hashtag
+demultiplexing, or the cell-type labels. This document exports both from the
+published Seurat object to `metadata/OXTR_cell_annotations.csv.gz`, which is
+tracked in git. `get_geo_data.qmd` joins this table to the GEO matrix to build
+per-animal pseudobulk counts.
+
+You only need to run this once, or again if the annotation changes. The Seurat
+object (~1.9 GB) is not in the repo; set `rds_path` to its location.
+
+```{r setup}
+suppressPackageStartupMessages({
+  library(Seurat)
+  library(SeuratObject)
+  library(dplyr)
+  library(tibble)
+  library(readr)
+})
+
+rds_path <- "~/Desktop/mammary snRNAseq/seurat.rds"
+out_path <- "metadata/OXTR_cell_annotations.csv.gz"
+```
+
+```{r load}
+obj <- readRDS(path.expand(rds_path))
+obj$celltype <- Idents(obj)
+
+compartment_map <- c(
+  "MEC1"                      = "Epithelial",
+  "MEC2"                      = "Epithelial",
+  "MEC3"                      = "Epithelial",
+  "MEC4"                      = "Epithelial",
+  "MEC5"                      = "Epithelial",
+  "MEC6"                      = "Epithelial",
+  "Female Epithelial cells 1" = "Epithelial",
+  "Female Epithelial cells 2" = "Epithelial",
+  "Myoepithelial cells 1"     = "Myoepithelial",
+  "Myoepithelial cells 2"     = "Myoepithelial",
+  "Adipocytes"                = "Adipocyte",
+  "ASPCs_Pdgfra"              = "Fibroblast/ASPC",
+  "ASPCs_Dpp4"                = "Fibroblast/ASPC",
+  "MacMono 1"                 = "Immune",
+  "MacMono 2"                 = "Immune",
+  "B cells"                   = "Immune",
+  "Endothelial cells"         = "Endothelial",
+  "Pericyte cells"            = "Pericyte"
+)
+stopifnot(all(levels(obj$celltype) %in% names(compartment_map)))
+```
+
+```{r export}
+# Seurat cell names are "<animal>_<10x barcode>"; GEO uses the bare barcode.
+annot <- obj@meta.data |>
+  rownames_to_column("cell") |>
+  transmute(barcode     = sub("^.*_", "", cell),
+            animal      = sample,          # matches the GEO feature_reference HTO names
+            genotype    = perturbation,
+            celltype    = as.character(celltype),
+            compartment = unname(compartment_map[as.character(celltype)]))
+
+stopifnot(!anyDuplicated(annot$barcode))
+write_csv(annot, out_path)
+count(annot, animal, genotype)
+```

@@ -1,0 +1,307 @@
+---
+title: "Lactation DHA meta-analysis — fetch and build data from GEO"
+author: "Dave Bridges"
+format:
+  html:
+    toc: true
+    df-print: paged
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Purpose
+
+This builds every public input for the meta-analysis from its archived source,
+so the analysis is reproducible from GEO and public GitHub alone.
+
+| Study | Source | Output |
+|---|---|---|
+| TSC | GEO GSE175620 (salmon) + TissueSpecificTscKnockouts repo (milk lipids, sample key) | `data/TSC/` |
+| HFD × metformin | GEO GSE176118 (salmon) | `data/HFD/` |
+| OXTR | GEO GSE289680 (10x) + `metadata/OXTR_cell_annotations.csv.gz` | `data/OXTR/` |
+
+Downloads are cached in `data/geo/` and `data/reference/`, so re-rendering
+doesn't fetch them again. Everything under `data/` is git-ignored. The small
+sample keys it writes to `metadata/` are tracked.
+
+**Not included:** GSE227337 (offspring gonadal fat) and GSE182071 (offspring
+liver) are not mammary tissue.
+
+## Setup
+
+```{r setup}
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(readr)
+  library(purrr)
+  library(stringr)
+  library(tibble)
+  library(Matrix)
+  library(GEOquery)
+})
+
+options(timeout = 3600)   # large GEO archives
+
+geo_dir  <- "data/geo"
+ref_dir  <- "data/reference"
+meta_dir <- "metadata"
+walk(c(geo_dir, ref_dir, meta_dir), dir.create, recursive = TRUE, showWarnings = FALSE)
+
+# Pinned commit of the public TSC manuscript repo
+tsc_repo <- paste0("https://raw.githubusercontent.com/BridgesLab/TissueSpecificTscKnockouts/",
+                   "8a19ec88ec99a061db5b9b47ab938a611d1808d6/Manuscripts/Mammary%20Gland%20aTSC/")
+```
+
+```{r helpers}
+# Download once; reuse the cached copy afterwards
+fetch <- function(url, dest) {
+  if (!file.exists(dest)) {
+    dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+    download.file(url, dest, mode = "wb", quiet = TRUE)
+  }
+  dest
+}
+
+geo_suppl_url <- function(gse, file) {
+  sprintf("https://ftp.ncbi.nlm.nih.gov/geo/series/%s/%s/suppl/%s",
+          sub("\\d{3}$", "nnn", gse), gse, file)
+}
+
+# Download a series' RAW.tar and unpack it
+geo_raw <- function(gse) {
+  d   <- file.path(geo_dir, gse)
+  tar <- fetch(geo_suppl_url(gse, paste0(gse, "_RAW.tar")),
+               file.path(d, paste0(gse, "_RAW.tar")))
+  if (length(list.files(d, "^GSM")) == 0) untar(tar, exdir = d)
+  d
+}
+
+# Sample metadata from the GEO series matrix
+geo_pheno <- function(gse) {
+  g <- getGEO(gse, GSEMatrix = TRUE, getGPL = FALSE,
+              destdir = file.path(geo_dir, gse))
+  as_tibble(Biobase::pData(g[[1]]))
+}
+
+write_counts <- function(m, path) {
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  write_csv(as_tibble(m, rownames = "gene"), path)
+}
+```
+
+## Transcript-to-gene map
+
+The salmon indexes for GSE175620 and GSE176118 were built from Ensembl GRCm38
+release 101 (see the TissueSpecificTscKnockouts RNAseq folder). Transcript IDs
+match this release exactly, including version numbers.
+
+```{r tx2gene}
+tx2gene_path <- file.path(ref_dir, "tx2gene_GRCm38_101.csv.gz")
+
+if (!file.exists(tx2gene_path)) {
+  gtf <- fetch("https://ftp.ensembl.org/pub/release-101/gtf/mus_musculus/Mus_musculus.GRCm38.101.gtf.gz",
+               file.path(ref_dir, "Mus_musculus.GRCm38.101.gtf.gz"))
+  read_tsv(gtf, comment = "#", col_names = FALSE,
+           col_types = cols(.default = col_character())) |>
+    filter(X3 == "transcript") |>
+    transmute(tx      = paste0(str_match(X9, 'transcript_id "([^"]+)"')[, 2], ".",
+                               str_match(X9, 'transcript_version "([^"]+)"')[, 2]),
+              gene_id = str_match(X9, 'gene_id "([^"]+)"')[, 2],
+              symbol  = coalesce(str_match(X9, 'gene_name "([^"]+)"')[, 2], gene_id)) |>
+    write_csv(tx2gene_path)
+}
+tx2gene <- read_csv(tx2gene_path, show_col_types = FALSE)
+nrow(tx2gene)
+```
+
+```{r salmon-helper}
+# Sum salmon NumReads per gene symbol (equivalent to tximport countsFromAbundance = "no").
+# Sample IDs are the GSM accessions at the start of each file name.
+salmon_counts <- function(dir) {
+  files <- list.files(dir, "quant\\.sf\\.gz$", full.names = TRUE)
+  q <- map_dfr(files, function(f) {
+    read_tsv(f, col_types = "cdddd") |>
+      transmute(sample = str_extract(basename(f), "^GSM\\d+"), tx = Name, reads = NumReads)
+  }) |>
+    left_join(tx2gene, by = "tx")
+
+  unmapped <- q |> summarise(tx = mean(is.na(symbol)), reads = sum(reads[is.na(symbol)]) / sum(reads))
+  message(sprintf("%s: unmapped transcripts %.2f%%, reads %.3f%%",
+                  basename(dir), 100 * unmapped$tx, 100 * unmapped$reads))
+
+  m <- q |>
+    filter(!is.na(symbol)) |>
+    group_by(symbol, sample) |>
+    summarise(count = round(sum(reads)), .groups = "drop") |>
+    pivot_wider(names_from = sample, values_from = count, values_fill = 0) |>
+    column_to_rownames("symbol") |>
+    as.matrix()
+  m[, sort(colnames(m))]
+}
+```
+
+## TSC — GSE175620
+
+Adipocyte *Tsc1* KO vs WT mammary gland, PND16.5, n = 11. Milk lipids are GC-MS
+FAME on the same dams.
+
+```{r tsc-rna}
+tsc_dir    <- geo_raw("GSE175620")
+tsc_counts <- salmon_counts(tsc_dir)
+write_counts(tsc_counts, "data/TSC/rna_counts.csv")
+dim(tsc_counts)
+```
+
+```{r tsc-key}
+# GEO "description" holds the sequencing-core library name (1415-NEH-n). The GEO
+# submission sheet in the manuscript repo maps that library to the mouse ID.
+tsc_pheno <- geo_pheno("GSE175620") |>
+  transmute(gsm = geo_accession, library = description, genotype = `genotype:ch1`)
+
+seq_sheet <- fetch(paste0(tsc_repo, "seq_Bridges.xlsx"),
+                   file.path(geo_dir, "GSE175620", "seq_Bridges.xlsx"))
+sheet <- readxl::read_excel(seq_sheet, col_names = FALSE, .name_repair = "minimal")
+names(sheet) <- paste0("V", seq_along(sheet))
+tsc_libs <- sheet |>
+  filter(str_detect(V1, "^Sample_1415")) |>
+  transmute(library  = word(V2, 1),
+            mouse_id = str_extract(word(V2, 2), "^\\d+"),
+            sheet_genotype = str_remove(word(V2, 2), "^\\d+"))
+
+tsc_samples <- tsc_pheno |>
+  mutate(genotype = str_extract(genotype, "^(KO|WT)")) |>
+  left_join(tsc_libs, by = "library")
+
+stopifnot(!anyNA(tsc_samples$mouse_id),
+          all(tsc_samples$genotype == tsc_samples$sheet_genotype))
+
+tsc_samples <- tsc_samples |> select(gsm, library, mouse_id, genotype)
+write_csv(tsc_samples, file.path(meta_dir, "TSC_samples.csv"))
+write_csv(tsc_samples |> transmute(rna_id = gsm, lipid_id = mouse_id),
+          file.path(meta_dir, "TSC_id_key.csv"))
+tsc_samples
+```
+
+```{r tsc-lipids}
+# GC-MS FAME panel; "%" columns are mol% of total measured FA (nmol basis).
+tsc_fa <- read_csv(fetch(paste0(tsc_repo, "aTSC%20Lipidomics%20.csv"),
+                         file.path(geo_dir, "GSE175620", "aTSC_Lipidomics.csv")),
+                   na = c("N/A", NA), show_col_types = FALSE)
+
+# Milk fat (creamatocrit) for the same dams = batch 2. Same calculation as
+# Milk Fat.Rmd: samples diluted 4x, so the aqueous fraction is divided by 4.
+# The published milk-fat figure used batch 1 (different dams).
+tsc_fat <- read_csv(fetch(paste0(tsc_repo, "Milk%20Fat%20Raw%20Data%20PND16%20from%20First%20Parity%20and%206th%20Parity%20Mice.csv"),
+                          file.path(geo_dir, "GSE175620", "milk_fat.csv")),
+                    na = c("N/A", NA), show_col_types = FALSE) |>
+  filter(Batch == 2) |>
+  mutate(fat   = `Fat(inhes)` * 25.4,
+         water = (`Aqueous_Main(inches)` + `Aqueous(inches)`) * 25.4 / 4,
+         fat_pct = 100 * fat / (fat + water)) |>
+  group_by(ID) |>
+  summarise(total_fat = mean(fat_pct, na.rm = TRUE), .groups = "drop") |>
+  mutate(ID = as.character(ID))
+
+tsc_lipids <- tsc_fa |>
+  transmute(sample_id        = as.character(Name),
+            group            = Genotype,
+            lactation_day    = 16,
+            dha_molpct       = `%22:6 (n-3)`,
+            dha_abs          = `22:6 (n-3)`,
+            total_fa_abs     = `Sum (n mol)`,
+            ara_molpct       = `%20:4 (n-6)`,
+            epa_molpct       = `%20:5 (n-3)`,
+            la_molpct        = `%18:2 (n-6)cc`,
+            oleate_molpct    = `%18:1(n-9)`,
+            palmitate_molpct = `%16:0`) |>
+  left_join(tsc_fat, by = c("sample_id" = "ID")) |>
+  relocate(total_fat, .after = lactation_day)
+
+write_csv(tsc_lipids, "data/TSC/lipids.csv")
+tsc_lipids
+```
+
+## HFD × metformin — GSE176118
+
+Mammary gland at PND16 from dams on control diet or 60% HFD during lactation,
+each with or without metformin, n = 4 per group. Milk lipids are supplied
+separately; GEO sample names are sequencing-core library IDs (1422-HS-n), so a
+key to the lipid sample IDs is needed.
+
+```{r hfd-rna}
+hfd_dir    <- geo_raw("GSE176118")
+hfd_counts <- salmon_counts(hfd_dir)
+write_counts(hfd_counts, "data/HFD/rna_counts.csv")
+
+hfd_samples <- geo_pheno("GSE176118") |>
+  transmute(gsm       = geo_accession,
+            library   = str_remove(title, "^Sample_"),
+            diet      = `diet:ch1`,
+            treatment = `treatment:ch1`,
+            group     = paste(diet, treatment, sep = "_"))
+write_csv(hfd_samples, file.path(meta_dir, "HFD_samples.csv"))
+count(hfd_samples, diet, treatment)
+```
+
+## OXTR — GSE289680
+
+One 10x run of 8 hashtag-multiplexed animals (4 Oxtr-flox, 4 adipocyte Oxtr
+KO). Animal and cell type for each nucleus come from
+`metadata/OXTR_cell_annotations.csv.gz` (see `export_oxtr_annotations.qmd`).
+
+GEO has the raw Cell Ranger counts. The published Seurat object's counts had
+ambient RNA removed, so milk-protein transcripts (*Wap*, caseins, *Trf*) are
+higher here. Most genes, including *Lipg* and *Mfsd2a*, match the Seurat counts
+to within one count per animal.
+
+```{r oxtr-rna}
+oxtr_dir <- geo_raw("GSE289680")
+mtx_file <- list.files(oxtr_dir, "matrix\\.mtx\\.gz$", full.names = TRUE)
+
+features <- read_tsv(list.files(oxtr_dir, "features\\.tsv\\.gz$", full.names = TRUE),
+                     col_names = c("id", "symbol", "type"), show_col_types = FALSE)
+barcodes <- read_lines(list.files(oxtr_dir, "barcodes\\.tsv\\.gz$", full.names = TRUE))
+
+oxtr_mat <- readMM(gzfile(mtx_file))
+dimnames(oxtr_mat) <- list(features$symbol, barcodes)
+oxtr_mat <- oxtr_mat[features$type == "Gene Expression", ]
+
+annot <- read_csv(file.path(meta_dir, "OXTR_cell_annotations.csv.gz"), show_col_types = FALSE)
+stopifnot(all(annot$barcode %in% barcodes))
+c(geo_barcodes = length(barcodes), annotated_nuclei = nrow(annot))
+```
+
+```{r oxtr-pseudobulk}
+# Sum counts per animal; duplicated gene symbols are summed
+pb_counts <- function(cells) {
+  a  <- annot |> filter(barcode %in% cells)
+  s  <- factor(a$animal)
+  mm <- sparse.model.matrix(~ 0 + s)
+  colnames(mm) <- levels(s)
+  m  <- as.matrix(oxtr_mat[, a$barcode] %*% mm)
+  rowsum(m, rownames(m))
+}
+
+oxtr_epi   <- pb_counts(annot$barcode[annot$compartment == "Epithelial"])
+oxtr_whole <- pb_counts(annot$barcode)
+write_counts(oxtr_epi,   "data/OXTR/rna_counts_epithelial.csv")
+write_counts(oxtr_whole, "data/OXTR/rna_counts_whole_tissue.csv")
+
+oxtr_epi[c("Lipg", "Mfsd2a", "Btn1a1"), ]
+```
+
+## Candidate genes across studies
+
+```{r candidates}
+cand <- c("Lipg", "Mfsd2a", "Btn1a1")
+list(TSC = tsc_counts, HFD = hfd_counts, OXTR_epithelial = oxtr_epi) |>
+  imap_dfr(function(m, s) {
+    cpm <- t(t(m) / colSums(m)) * 1e6
+    tibble(study = s, gene = cand,
+           median_count = apply(m[cand, , drop = FALSE], 1, median),
+           median_cpm   = apply(cpm[cand, , drop = FALSE], 1, median))
+  })
+```

@@ -35,6 +35,7 @@ FIGURES = {
     "mech_primary":     f"{FIG_BASE}/Human Genetics/calcium-cholesterol/figures/summary-primary-mechanisms-1.png",
     "statin_ldlc":      f"{FIG_BASE}/Human Clinical/Calcium-Cholesterol MACE/figures-osteo-cr/statin_primary_model_only.png",
     "biochem":          f"{SCRATCH}/biochemistry-framework.png",
+    "do_mr_forest":     f"{FIG_BASE}/Mouse Genetics/Cholesterol/GWAS/figures/forest-1.png",
 }
 
 
@@ -129,7 +130,7 @@ txt(sl, "Dave Bridges Lab  |  University of Michigan",
 txt(sl, "Surface Lab Update  —  November 13, 2026",
     Inches(0.8), Inches(4.1), Inches(11.7), Inches(0.4),
     sz=16, color=RGBColor(0xAA, 0xCC, 0xFF), align=PP_ALIGN.CENTER)
-txt(sl, "Seven converging lines of evidence: DO mice · meta-analysis · bidirectional MR · "
+txt(sl, "Eight converging lines of evidence: DO mice · DO mouse MR · meta-analysis · bidirectional MR · "
        "HMGCR drug-target MR · BMD mechanism MR · robust overlap-corrected MR · EHR statin analysis",
     Inches(1.5), Inches(5.1), Inches(10.3), Inches(1.0),
     sz=12, italic=True, color=RGBColor(0xCC, 0xCC, 0xFF), align=PP_ALIGN.CENTER)
@@ -195,7 +196,42 @@ bullets(sl, [
 fig(sl, FIGURES["meta_forest"], Inches(4.3), Inches(1.2), Inches(8.8), Inches(5.85))
 
 
-# ─── SLIDE 4: BIDIRECTIONAL MR ───────────────────────────────────────────────
+# ─── SLIDE 4: DO MOUSE BIDIRECTIONAL MR ──────────────────────────────────────
+sl = prs.slides.add_slide(blank)
+rect(sl, 0, 0, SLIDE_W, SLIDE_H, fill=LGRAY)
+header(sl, "DO Mouse Bidirectional MR: Cholesterol → Calcium Direction Supported",
+       "MRBEE · IVW (overlap-corrected) · MR-APSS  |  n ≈ 800 DO mice  |  15 instruments")
+footer(sl)
+
+rect(sl, Inches(0.15), Inches(1.2), Inches(5.4), Inches(5.85), fill=WHITE)
+txt(sl, "Key Results", Inches(0.25), Inches(1.3), Inches(5.2), Inches(0.4),
+    sz=15, bold=True, color=BLUE)
+bullets(sl, [
+    "Instruments: 15 cis-SNPs for cholesterol (DO LD)",
+    "β ≈ 0.0075 SD calcium per SD cholesterol",
+    "Consistent across all methods:",
+    "  IVW (standard):        β = 0.0078, p ≈ 10⁻⁴",
+    "  IVW (overlap-corrected): β = 0.0075, p ≈ 10⁻⁴",
+    "  MRBEE.IMRP.UV:        β = 0.0071, p ≈ 10⁻⁵",
+    "  MR-APSS:              β = 0.0074, p ≈ 10⁻⁴",
+    "",
+    "Sample overlap immaterial:",
+    "  100% overlap; Δβ < 0.0003 after correction",
+    "",
+    "Pleiotropy caveat:",
+    "  MR-APSS: ~40% instruments pleiotropic",
+    "  MR-Egger intercept non-zero",
+    "  Effect persists across all robust methods",
+    "",
+    "Reverse direction (Ca → Chol): not evaluable",
+    "  (insufficient Ca instruments in DO data)",
+],
+    Inches(0.25), Inches(1.75), Inches(5.1), Inches(5.1), sz=12.5, color=DGRAY)
+
+fig(sl, FIGURES["do_mr_forest"], Inches(5.7), Inches(1.2), Inches(7.5), Inches(5.85))
+
+
+# ─── SLIDE 5: BIDIRECTIONAL MR ───────────────────────────────────────────────
 sl = prs.slides.add_slide(blank)
 rect(sl, 0, 0, SLIDE_W, SLIDE_H, fill=LGRAY)
 header(sl, "Bidirectional MR: Chol → Ca, Not the Reverse",
@@ -592,8 +628,7 @@ bullets(sl, [
     "",
     "Planned analyses (near-term):",
     "  Update meta-analysis (new studies identified)",
-    "  MRBEE/CAUSE bidirectional MR in DO mice",
-    "    (test Chol↔Ca direction in the mouse data)",
+    "  ✓ MRBEE bidirectional MR in DO mice (done)",
     "  Renal test: HMGCR → urinary Ca excretion",
     "  PTH via deCODE pQTL (Ferkingstad 2021, n≈35k)",
     "  All of Us: statin vs ezetimibe fracture analysis",
@@ -633,7 +668,7 @@ rect(sl, 0, Inches(6.8), SLIDE_W, Inches(0.7), fill=RGBColor(0x00, 0x17, 0x30))
 
 txt(sl, "Summary", Inches(0.5), Inches(0.25), Inches(12.3), Inches(0.7),
     sz=34, bold=True, color=WHITE, align=PP_ALIGN.CENTER)
-txt(sl, "Seven converging lines of evidence for a causal cholesterol → bone demineralization pathway",
+txt(sl, "Eight converging lines of evidence for a causal cholesterol → bone demineralization pathway",
     Inches(0.5), Inches(0.95), Inches(12.3), Inches(0.55),
     sz=15, italic=True, color=MAIZE, align=PP_ALIGN.CENTER)
 

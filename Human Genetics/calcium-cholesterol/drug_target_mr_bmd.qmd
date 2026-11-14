@@ -741,6 +741,15 @@ which column produced each hit.
 ```{r chai-download}
 #| label: chai-download
 #| cache: true
+#| cache.extra: !expr length(list.files(file.path("raw_data", "gwas_catalog", "GCST90726625"), pattern = "[.]tsv[.]gz$"))
+
+# cache.extra above counts the downloaded files. Caching a chunk whose result
+# is a PATH is only safe while the file at that path still exists — otherwise a
+# deleted download leaves a stale path in the cache, the chunk never re-runs
+# because its source is unchanged, and the failure surfaces much later in
+# chai-header-sniff as a misleading "no rsID-like column" error. Keying the
+# cache on the file count invalidates it the moment the download disappears,
+# so the chunk re-runs and re-fetches.
 
 CHAI_ACC   <- "GCST90726625"
 CHAI_DIR   <- file.path("raw_data", "gwas_catalog", CHAI_ACC)
@@ -824,6 +833,38 @@ cat("\nLocal file:", chai_local, "—",
 
 ```{r chai-header-sniff}
 #| label: chai-header-sniff
+
+# Fail here with the real cause. Without this, a missing download reaches fread
+# as an empty result and surfaces below as "No rsID-like column found ...
+# Columns present: " with nothing after the colon — which sends you looking at
+# genome builds instead of at the missing file.
+if (!file.exists(chai_local)) {
+  stop("Chai 2026 summary statistics not found at: ", chai_local, "\n",
+       "chai-download is cached, so a deleted file can leave a stale path.\n",
+       "The cache.extra key on that chunk should prevent this; if you are ",
+       "seeing it anyway, remove the cached entry and re-render:\n\n",
+       "  rm -f drug_target_mr_bmd_cache/html/chai-download_*\n")
+}
+
+# Verify the gzip stream is complete before anything reads it. A partial
+# download — an interrupted fetch, or a second render started while the first
+# is still downloading — decompresses cleanly up to the truncation point and
+# then stops. The awk extraction downstream does not check the exit status of
+# its gzip reader, so it silently returns however many rows happened to arrive
+# and the run completes with quietly wrong instrument recovery. Fail loudly.
+if (system2("gzip", c("-t", shQuote(chai_local)),
+            stdout = FALSE, stderr = FALSE) != 0L) {
+  stop("Chai file is not a complete gzip stream: ", chai_local, "\n",
+       "Size on disk: ", format(file.size(chai_local), big.mark = ","),
+       " bytes (expected ~679,066,845).\n",
+       "A download is probably still in progress, or an earlier one was ",
+       "interrupted. Wait for it to finish, or delete the file and the ",
+       "cached download chunk, then re-render:\n\n",
+       "  rm -f '", chai_local, "'\n",
+       "  rm -f drug_target_mr_bmd_cache/html/chai-download_*\n\n",
+       "Do not run two renders of this document at once — they share the ",
+       "download directory and the output CSVs.\n")
+}
 
 # Peek at the header and first rows without decompressing the whole file.
 chai_peek <- data.table::fread(

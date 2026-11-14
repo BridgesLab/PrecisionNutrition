@@ -378,6 +378,19 @@ Following the same approach as the calcium drug-target MR:
 - **PCSK9**: strict clumping at `r²<0.001`
 - **NPC1L1**: strict clumping at `r²<0.001`
 
+::: {.callout-important}
+## The HMGCR instruments are correlated, and the estimators below assume they are not
+
+`r²<0.30` is the convention from the statin drug-target MR literature, but it
+buys instrument density at the cost of independence. Every estimator in the
+`mr-engine` chunk (IVW-RE, weighted median, MR-Egger) assumes independent
+instruments. The headline HMGCR estimates in this document therefore come in two
+versions, and the LD-aware one is the one to quote:
+
+see [LD-Aware Re-Estimation of the HMGCR Allele Score](#ld-aware-re-estimation-of-the-hmgcr-allele-score).
+PCSK9 and NPC1L1 at `r²<0.001` are unaffected and act as the internal control.
+:::
+
 
 ::: {.cell}
 
@@ -1146,9 +1159,17 @@ outcome was added to fix — the extraction matches on **both** and reports
 which column produced each hit.
 
 
-::: {.cell}
+::: {.cell cache.extra='1'}
 
 ```{.r .cell-code}
+# cache.extra above counts the downloaded files. Caching a chunk whose result
+# is a PATH is only safe while the file at that path still exists — otherwise a
+# deleted download leaves a stale path in the cache, the chunk never re-runs
+# because its source is unchanged, and the failure surfaces much later in
+# chai-header-sniff as a misleading "no rsID-like column" error. Keying the
+# cache on the file count invalidates it the moment the download disappears,
+# so the chunk re-runs and re-fetches.
+
 CHAI_ACC   <- "GCST90726625"
 CHAI_DIR   <- file.path("raw_data", "gwas_catalog", CHAI_ACC)
 CHAI_FTP   <- paste0(
@@ -1250,7 +1271,7 @@ if (length(existing)) {
 ::: {.cell-output .cell-output-stdout}
 
 ```
-Attempting download: http://ftp.ebi.ac.uk/pub/databases/gwas/summary_statistics/GCST90726001-GCST90727000/GCST90726625/harmonised/GCST90726625.h.tsv.gz 
+Using existing local file: raw_data/gwas_catalog/GCST90726625/GCST90726625.h.tsv.gz 
 ```
 
 
@@ -1277,6 +1298,38 @@ Local file: raw_data/gwas_catalog/GCST90726625/GCST90726625.h.tsv.gz — 0.68 GB
 ::: {.cell}
 
 ```{.r .cell-code}
+# Fail here with the real cause. Without this, a missing download reaches fread
+# as an empty result and surfaces below as "No rsID-like column found ...
+# Columns present: " with nothing after the colon — which sends you looking at
+# genome builds instead of at the missing file.
+if (!file.exists(chai_local)) {
+  stop("Chai 2026 summary statistics not found at: ", chai_local, "\n",
+       "chai-download is cached, so a deleted file can leave a stale path.\n",
+       "The cache.extra key on that chunk should prevent this; if you are ",
+       "seeing it anyway, remove the cached entry and re-render:\n\n",
+       "  rm -f drug_target_mr_bmd_cache/html/chai-download_*\n")
+}
+
+# Verify the gzip stream is complete before anything reads it. A partial
+# download — an interrupted fetch, or a second render started while the first
+# is still downloading — decompresses cleanly up to the truncation point and
+# then stops. The awk extraction downstream does not check the exit status of
+# its gzip reader, so it silently returns however many rows happened to arrive
+# and the run completes with quietly wrong instrument recovery. Fail loudly.
+if (system2("gzip", c("-t", shQuote(chai_local)),
+            stdout = FALSE, stderr = FALSE) != 0L) {
+  stop("Chai file is not a complete gzip stream: ", chai_local, "\n",
+       "Size on disk: ", format(file.size(chai_local), big.mark = ","),
+       " bytes (expected ~679,066,845).\n",
+       "A download is probably still in progress, or an earlier one was ",
+       "interrupted. Wait for it to finish, or delete the file and the ",
+       "cached download chunk, then re-render:\n\n",
+       "  rm -f '", chai_local, "'\n",
+       "  rm -f drug_target_mr_bmd_cache/html/chai-download_*\n\n",
+       "Do not run two renders of this document at once — they share the ",
+       "download directory and the output CSVs.\n")
+}
+
 # Peek at the header and first rows without decompressing the whole file.
 chai_peek <- data.table::fread(
   cmd = paste("gzip -dc", shQuote(chai_local), "| head -n 5"),
@@ -1449,7 +1502,7 @@ cat("Full-file scan took",
 ::: {.cell-output .cell-output-stdout}
 
 ```
-Full-file scan took 51.6 s
+Full-file scan took 50.5 s
 ```
 
 
@@ -2990,6 +3043,523 @@ Table: HMGCR leave-one-out IVW summary across outcomes — robustness across ins
 
 ---
 
+## LD-Aware Re-Estimation of the HMGCR Allele Score
+
+The HMGCR allele score is clumped at `r² < 0.30`, so its instruments are
+**correlated by construction**. Every estimator in the `mr-engine` chunk above —
+IVW-RE, weighted median, MR-Egger — assumes the instruments are independent.
+When they are not, the ratio estimates are not independent draws, the weights
+are wrong, and the standard error does not describe the sampling distribution of
+the estimate. This is not a fine-print caveat: it affects the two numbers this
+analysis exists to produce.
+
+PCSK9 and NPC1L1 are clumped at `r² < 0.001` and are genuinely near-independent,
+so they serve as an internal control — a correctly specified LD-aware estimator
+should barely move them.
+
+This section re-estimates every target with `MendelianRandomization::mr_ivw(correl = TRUE)`
+using a 1000 Genomes EUR correlation matrix, and reports fixed- *and*
+random-effects versions of both the naive and the LD-aware estimator so that
+the LD contribution can be separated from the fixed/random-effects contribution.
+
+### Resolving an LD reference panel
+
+The correlation matrix can come from a local PLINK panel (preferred — no API
+dependency, and it keeps working when the OpenGWAS token expires) or from
+`ieugwasr::ld_matrix()`. Either way the signs must be aligned to the
+**harmonised effect allele**: an LD reference reports *r* with respect to its
+own counted allele, which is not necessarily ours, and an unflipped *r* is a
+silent sign error rather than a visible failure.
+
+To make this self-contained, drop a 1000G EUR PLINK trio at
+`raw_data/reference/EUR.{bed,bim,fam}` (already gitignored), or set
+`options(cc.ld_panel = "/path/to/EUR")`.
+
+
+::: {.cell}
+
+```{.r .cell-code}
+resolve_ld_panel <- function() {
+  candidates <- c(
+    getOption("cc.ld_panel", default = NA_character_),
+    Sys.getenv("CC_LD_PANEL", unset = NA_character_),
+    "raw_data/reference/EUR",
+    "~/Desktop/Nicotine Drug Target MR/data/cache/EUR"
+  )
+  for (p in candidates) {
+    if (is.na(p) || !nzchar(p)) next
+    pp <- path.expand(p)
+    if (file.exists(paste0(pp, ".bed")) &&
+        file.exists(paste0(pp, ".bim")) &&
+        file.exists(paste0(pp, ".fam"))) return(pp)
+  }
+  NA_character_
+}
+
+LD_PANEL <- resolve_ld_panel()
+
+if (is.na(LD_PANEL)) {
+  message("No local PLINK panel found — falling back to ieugwasr::ld_matrix(). ",
+          "This requires a valid OPENGWAS_JWT.")
+} else {
+  message("Using local LD panel: ", LD_PANEL)
+}
+
+flip_strand <- function(a) chartr("ACGT", "TGCA", a)
+
+# Align an LD matrix so r is expressed w.r.t. the harmonised effect allele.
+# Returns NULL rather than a silently mis-signed matrix.
+align_ld <- function(R, panel_a1, panel_a2, panel_rsid, rsids, ea, oa) {
+  idx <- match(panel_rsid, rsids)
+  e <- ea[idx]; o <- oa[idx]
+
+  same <- (panel_a1 == e & panel_a2 == o) |
+          (panel_a1 == flip_strand(e) & panel_a2 == flip_strand(o))
+  swap <- (panel_a1 == o & panel_a2 == e) |
+          (panel_a1 == flip_strand(o) & panel_a2 == flip_strand(e))
+
+  keep <- (same | swap) & !is.na(same) & !is.na(swap)
+  if (sum(keep) < 2) return(NULL)
+
+  s <- ifelse(swap[keep], -1, 1)
+  R <- R[keep, keep, drop = FALSE]
+  R <- diag(s) %*% R %*% diag(s)
+  R[is.na(R)] <- 0
+  diag(R) <- 1
+  dimnames(R) <- list(panel_rsid[keep], panel_rsid[keep])
+
+  list(R = R, rsid = panel_rsid[keep],
+       n_used    = sum(keep),
+       n_flipped = sum(s == -1),
+       max_r     = if (sum(keep) > 1) max(abs(R[upper.tri(R)])) else NA_real_,
+       mean_r    = if (sum(keep) > 1) mean(abs(R[upper.tri(R)])) else NA_real_)
+}
+
+ld_from_plink <- function(rsids, ea, oa, bfile) {
+  td <- tempfile(); dir.create(td)
+  snpfile <- file.path(td, "snps.txt")
+  writeLines(unique(rsids), snpfile)
+
+  system2(genetics.binaRies::get_plink_binary(),
+          c("--bfile", shQuote(bfile), "--extract", shQuote(snpfile),
+            "--r", "square", "--make-just-bim",
+            "--out", shQuote(file.path(td, "ld"))),
+          stdout = FALSE, stderr = FALSE)
+
+  ldf <- file.path(td, "ld.ld"); bimf <- file.path(td, "ld.bim")
+  if (!file.exists(ldf) || !file.exists(bimf)) return(NULL)
+
+  bim <- data.table::fread(bimf, header = FALSE,
+                           col.names = c("chr", "rsid", "cm", "bp", "a1", "a2"))
+  R <- as.matrix(data.table::fread(ldf, header = FALSE))
+  if (nrow(R) != nrow(bim) || nrow(R) < 2) return(NULL)
+
+  align_ld(R, bim$a1, bim$a2, bim$rsid, rsids, ea, oa)
+}
+
+ld_from_api <- function(rsids, ea, oa) {
+  R <- tryCatch(ieugwasr::ld_matrix(rsids, pop = "EUR", with_alleles = TRUE),
+                error = function(e) { message("  ld_matrix failed: ", e$message); NULL })
+  if (is.null(R) || nrow(R) < 2) return(NULL)
+  parts <- str_split(rownames(R), "_", simplify = TRUE)
+  align_ld(R, parts[, 2], parts[, 3], parts[, 1], rsids, ea, oa)
+}
+
+get_ld <- function(rsids, ea, oa) {
+  if (!is.na(LD_PANEL)) ld_from_plink(rsids, ea, oa, LD_PANEL)
+  else                  ld_from_api(rsids, ea, oa)
+}
+```
+:::
+
+
+### Four estimators on identical data
+
+
+::: {.cell}
+
+```{.r .cell-code}
+stopifnot(requireNamespace("MendelianRandomization", quietly = TRUE))
+
+ld_aware_mr <- harm_combined %>%
+  group_by(outcome, exposure_name, gene) %>%
+  group_map(~ {
+    d <- .x; key <- .y
+    if (nrow(d) < 2) return(tibble())
+    base <- tibble(outcome  = key$outcome,
+                   exposure = key$exposure_name,
+                   gene     = key$gene)
+
+    obj_ind <- MendelianRandomization::mr_input(
+      bx = d$beta_exp, bxse = d$se_exp,
+      by = d$beta_out_h, byse = d$se_out_h, snps = d$rsid)
+
+    grab <- function(fit, ld_label, eff_label, n, extra = NULL) {
+      base %>% mutate(
+        ld_handling = ld_label, effects = eff_label, n_snps = n,
+        estimate = fit$Estimate, se = fit$StdError, p_value = fit$Pvalue,
+        Q = fit$Heter.Stat[1], Q_p = fit$Heter.Stat[2],
+        max_r  = if (is.null(extra)) NA_real_ else extra$max_r,
+        mean_r = if (is.null(extra)) NA_real_ else extra$mean_r,
+        n_ld_dropped = if (is.null(extra)) NA_integer_
+                       else as.integer(nrow(d) - extra$n_used),
+        n_ld_flipped = if (is.null(extra)) NA_integer_
+                       else as.integer(extra$n_flipped))
+    }
+
+    out <- bind_rows(
+      grab(MendelianRandomization::mr_ivw(obj_ind, model = "fixed"),
+           "independence assumed", "fixed",  nrow(d)),
+      grab(MendelianRandomization::mr_ivw(obj_ind, model = "random"),
+           "independence assumed", "random", nrow(d))
+    )
+
+    al <- get_ld(d$rsid, d$ea, d$nea)
+    if (!is.null(al)) {
+      dd <- d[match(al$rsid, d$rsid), ]
+      obj_c <- MendelianRandomization::mr_input(
+        bx = dd$beta_exp, bxse = dd$se_exp,
+        by = dd$beta_out_h, byse = dd$se_out_h,
+        correlation = al$R, snps = dd$rsid)
+      for (m in c("fixed", "random")) {
+        fit <- tryCatch(
+          MendelianRandomization::mr_ivw(obj_c, correl = TRUE, model = m),
+          error = function(e) NULL)
+        if (!is.null(fit))
+          out <- bind_rows(out, grab(fit, "LD-aware", m, nrow(dd), al))
+      }
+    }
+    out
+  }, .keep = TRUE) %>%
+  bind_rows() %>%
+  mutate(ci_lo = estimate - 1.96 * se, ci_hi = estimate + 1.96 * se)
+
+ld_aware_mr %>%
+  filter(gene == "HMGCR", str_detect(outcome, "Heel")) %>%
+  mutate(across(c(estimate, se, ci_lo, ci_hi), ~round(.x, 4)),
+         across(c(max_r, mean_r), ~round(.x, 2)),
+         p_value = signif(p_value, 3), Q = round(Q, 1), Q_p = signif(Q_p, 3)) %>%
+  select(outcome, exposure, ld_handling, effects, n_snps,
+         estimate, se, p_value, Q, Q_p, max_r, mean_r) %>%
+  arrange(outcome, exposure, ld_handling, effects) %>%
+  kable(caption = paste0(
+    "HMGCR allele score on heel BMD — the LD contribution and the ",
+    "fixed/random-effects contribution, separated"))
+```
+
+::: {.cell-output-display}
+
+
+Table: HMGCR allele score on heel BMD — the LD contribution and the fixed/random-effects contribution, separated
+
+|outcome                |exposure          |ld_handling          |effects | n_snps| estimate|     se|  p_value|    Q|   Q_p| max_r| mean_r|
+|:----------------------|:-----------------|:--------------------|:-------|------:|--------:|------:|--------:|----:|-----:|-----:|------:|
+|Heel BMD (Morris 2019) |LDL-C             |LD-aware             |fixed   |     37|  -0.0763| 0.0081| 0.00e+00| 38.5| 0.357|  0.57|   0.15|
+|Heel BMD (Morris 2019) |LDL-C             |LD-aware             |random  |     37|  -0.0763| 0.0083| 0.00e+00| 38.5| 0.357|  0.57|   0.15|
+|Heel BMD (Morris 2019) |LDL-C             |independence assumed |fixed   |     37|  -0.1148| 0.0130| 0.00e+00| 26.1| 0.889|    NA|     NA|
+|Heel BMD (Morris 2019) |LDL-C             |independence assumed |random  |     37|  -0.1148| 0.0130| 0.00e+00| 26.1| 0.889|    NA|     NA|
+|Heel BMD (Morris 2019) |Total cholesterol |LD-aware             |fixed   |     25|  -0.0830| 0.0104| 0.00e+00| 29.2| 0.214|  0.55|   0.15|
+|Heel BMD (Morris 2019) |Total cholesterol |LD-aware             |random  |     25|  -0.0830| 0.0115| 0.00e+00| 29.2| 0.214|  0.55|   0.15|
+|Heel BMD (Morris 2019) |Total cholesterol |independence assumed |fixed   |     25|  -0.1061| 0.0150| 0.00e+00| 17.5| 0.825|    NA|     NA|
+|Heel BMD (Morris 2019) |Total cholesterol |independence assumed |random  |     25|  -0.1061| 0.0150| 0.00e+00| 17.5| 0.825|    NA|     NA|
+|Heel eBMD (Chai 2026)  |LDL-C             |LD-aware             |fixed   |     36|  -0.1128| 0.0274| 3.94e-05| 36.9| 0.382|  0.57|   0.14|
+|Heel eBMD (Chai 2026)  |LDL-C             |LD-aware             |random  |     36|  -0.1128| 0.0282| 6.19e-05| 36.9| 0.382|  0.57|   0.14|
+|Heel eBMD (Chai 2026)  |LDL-C             |independence assumed |fixed   |     36|  -0.1376| 0.0135| 0.00e+00| 31.1| 0.655|    NA|     NA|
+|Heel eBMD (Chai 2026)  |LDL-C             |independence assumed |random  |     36|  -0.1376| 0.0135| 0.00e+00| 31.1| 0.655|    NA|     NA|
+|Heel eBMD (Chai 2026)  |Total cholesterol |LD-aware             |fixed   |     24|  -0.1185| 0.0278| 2.07e-05| 15.5| 0.876|  0.55|   0.14|
+|Heel eBMD (Chai 2026)  |Total cholesterol |LD-aware             |random  |     24|  -0.1185| 0.0278| 2.07e-05| 15.5| 0.876|  0.55|   0.14|
+|Heel eBMD (Chai 2026)  |Total cholesterol |independence assumed |fixed   |     24|  -0.1203| 0.0155| 0.00e+00| 17.1| 0.803|    NA|     NA|
+|Heel eBMD (Chai 2026)  |Total cholesterol |independence assumed |random  |     24|  -0.1203| 0.0155| 0.00e+00| 17.1| 0.803|    NA|     NA|
+
+
+:::
+:::
+
+
+### Did accounting for LD actually change anything?
+
+
+::: {.cell}
+
+```{.r .cell-code}
+# max_r / mean_r are populated only on the LD-aware rows. Leaving them in the
+# frame makes pivot_wider treat them as part of the row key, which silently
+# splits each locus into two half-empty rows instead of pairing the estimators.
+# Pivot on the estimates alone, then join the LD diagnostics back on.
+ld_diagnostics <- ld_aware_mr %>%
+  filter(ld_handling == "LD-aware", effects == "random") %>%
+  select(outcome, exposure, gene, max_r, mean_r, n_ld_dropped, n_ld_flipped)
+
+ld_shift <- ld_aware_mr %>%
+  filter(effects == "random") %>%
+  select(outcome, exposure, gene, ld_handling, estimate, se, p_value) %>%
+  pivot_wider(names_from = ld_handling,
+              values_from = c(estimate, se, p_value),
+              names_sep = " | ") %>%
+  left_join(ld_diagnostics, by = c("outcome", "exposure", "gene")) %>%
+  mutate(
+    # Percent change of an estimate that is indistinguishable from zero is
+    # arithmetic noise (it runs to four figures when the denominator is ~0),
+    # so only report it where there was a non-null estimate to change.
+    pct_change_estimate = if_else(
+      `p_value | independence assumed` < 0.05,
+      100 * (`estimate | LD-aware` / `estimate | independence assumed` - 1),
+      NA_real_),
+    se_ratio            = `se | LD-aware` / `se | independence assumed`
+  )
+
+ld_shift %>%
+  filter(!is.na(`estimate | LD-aware`)) %>%
+  mutate(across(starts_with("estimate"), ~round(.x, 4)),
+         across(starts_with("se |"), ~round(.x, 4)),
+         across(starts_with("p_value"), ~signif(.x, 3)),
+         pct_change_estimate = round(pct_change_estimate, 1),
+         se_ratio = round(se_ratio, 2),
+         max_r = round(max_r, 2)) %>%
+  select(outcome, exposure, gene, max_r,
+         `estimate | independence assumed`, `estimate | LD-aware`,
+         pct_change_estimate, se_ratio,
+         `p_value | independence assumed`, `p_value | LD-aware`) %>%
+  arrange(gene, outcome, exposure) %>%
+  kable(caption = paste0(
+    "Effect of modelling instrument correlation. Targets clumped at ",
+    "r² < 0.001 (PCSK9, NPC1L1) are the internal control and should barely ",
+    "move; HMGCR (r² < 0.30) is where the assumption bites."))
+```
+
+::: {.cell-output-display}
+
+
+Table: Effect of modelling instrument correlation. Targets clumped at r² < 0.001 (PCSK9, NPC1L1) are the internal control and should barely move; HMGCR (r² < 0.30) is where the assumption bites.
+
+|outcome                       |exposure          |gene  | max_r| estimate &#124; independence assumed| estimate &#124; LD-aware| pct_change_estimate| se_ratio| p_value &#124; independence assumed| p_value &#124; LD-aware|
+|:-----------------------------|:-----------------|:-----|-----:|------------------------------------:|------------------------:|-------------------:|--------:|-----------------------------------:|-----------------------:|
+|Femoral neck BMD (Zheng 2015) |LDL-C             |HMGCR |  0.56|                              -0.0076|                   0.0133|                  NA|     0.59|                               0.895|                6.96e-01|
+|Femoral neck BMD (Zheng 2015) |Total cholesterol |HMGCR |  0.50|                              -0.0122|                   0.0096|                  NA|     1.42|                               0.888|                9.38e-01|
+|Fractures (Donertas 2021)     |LDL-C             |HMGCR |  0.57|                              -0.0022|                  -0.0033|                  NA|     1.15|                               0.277|                1.50e-01|
+|Fractures (Donertas 2021)     |Total cholesterol |HMGCR |  0.55|                              -0.0003|                   0.0037|                  NA|     0.80|                               0.893|                5.86e-02|
+|Heel BMD (Morris 2019)        |LDL-C             |HMGCR |  0.57|                              -0.1148|                  -0.0763|               -33.5|     0.64|                               0.000|                0.00e+00|
+|Heel BMD (Morris 2019)        |Total cholesterol |HMGCR |  0.55|                              -0.1061|                  -0.0830|               -21.8|     0.77|                               0.000|                0.00e+00|
+|Heel eBMD (Chai 2026)         |LDL-C             |HMGCR |  0.57|                              -0.1376|                  -0.1128|               -18.0|     2.09|                               0.000|                6.19e-05|
+|Heel eBMD (Chai 2026)         |Total cholesterol |HMGCR |  0.55|                              -0.1203|                  -0.1185|                -1.5|     1.80|                               0.000|                2.07e-05|
+|Vitamin D (MGI-BioVU)         |LDL-C             |HMGCR |  0.47|                              -0.0608|                  -0.2917|                  NA|     0.93|                               0.689|                3.82e-02|
+|Vitamin D (MGI-BioVU)         |Total cholesterol |HMGCR |  0.48|                              -0.0611|                  -0.1384|                  NA|     1.31|                               0.710|                5.21e-01|
+|Femoral neck BMD (Zheng 2015) |LDL-C             |PCSK9 |  0.01|                               0.1757|                   0.1755|                  NA|     1.01|                               0.267|                2.70e-01|
+|Fractures (Donertas 2021)     |LDL-C             |PCSK9 |  0.02|                              -0.0008|                  -0.0008|                  NA|     1.00|                               0.760|                7.62e-01|
+|Fractures (Donertas 2021)     |Total cholesterol |PCSK9 |  0.02|                              -0.0006|                  -0.0007|                  NA|     1.00|                               0.821|                8.17e-01|
+|Heel BMD (Morris 2019)        |LDL-C             |PCSK9 |  0.02|                              -0.0224|                  -0.0226|                  NA|     1.00|                               0.284|                2.79e-01|
+|Heel BMD (Morris 2019)        |Total cholesterol |PCSK9 |  0.02|                              -0.0260|                  -0.0263|                  NA|     1.01|                               0.176|                1.72e-01|
+|Heel eBMD (Chai 2026)         |LDL-C             |PCSK9 |  0.02|                              -0.0232|                  -0.0235|                  NA|     1.01|                               0.322|                3.17e-01|
+|Heel eBMD (Chai 2026)         |Total cholesterol |PCSK9 |  0.02|                              -0.0278|                  -0.0284|                  NA|     1.01|                               0.183|                1.79e-01|
+
+
+:::
+:::
+
+
+---
+
+## Formal Between-Locus Difference Tests
+
+The target-specificity argument — *HMGCR* positive, *PCSK9* and *NPC1L1* null —
+has so far rested on comparing two p-values, which is not a test of whether the
+estimates differ. A locus can be "significant" and another "null" while their
+confidence intervals overlap almost entirely.
+
+`HMGCR` (chr5), `PCSK9` (chr1) and `NPC1L1` (chr7) draw on disjoint instrument
+sets on different chromosomes, so the two estimates are independent and
+$\mathrm{Var}(\hat\beta_1 - \hat\beta_2) = \mathrm{SE}_1^2 + \mathrm{SE}_2^2$.
+The outcome GWAS is shared, which induces some covariance, but with disjoint
+SNPs and $n \approx 4\times10^5$ it is negligible relative to the variances.
+
+Primary estimates are the **LD-aware random-effects IVW** where a target has
+≥2 instruments, and the Wald ratio where it has one.
+
+
+::: {.cell}
+
+```{.r .cell-code}
+primary_estimates <- bind_rows(
+  ld_aware_mr %>%
+    filter(ld_handling == "LD-aware", effects == "random") %>%
+    select(outcome, exposure, gene, n_snps, estimate, se, p_value) %>%
+    mutate(basis = "LD-aware IVW (random effects)"),
+
+  harm_combined %>%
+    group_by(outcome, exposure_name, gene) %>%
+    filter(n() == 1) %>%
+    summarise(estimate = beta_out_h / beta_exp,
+              se       = abs(se_out_h / beta_exp),
+              n_snps   = 1L, .groups = "drop") %>%
+    transmute(outcome, exposure = exposure_name, gene, n_snps, estimate, se,
+              p_value = 2 * pnorm(-abs(estimate / se)),
+              basis = "Wald ratio")
+)
+
+primary_estimates %>%
+  mutate(across(c(estimate, se), ~round(.x, 4)), p_value = signif(p_value, 3)) %>%
+  arrange(outcome, exposure, gene) %>%
+  kable(caption = "Primary per-locus estimates used for the contrasts below")
+```
+
+::: {.cell-output-display}
+
+
+Table: Primary per-locus estimates used for the contrasts below
+
+|outcome                       |exposure          |gene   | n_snps| estimate|     se|  p_value|basis                         |
+|:-----------------------------|:-----------------|:------|------:|--------:|------:|--------:|:-----------------------------|
+|Femoral neck BMD (Zheng 2015) |LDL-C             |HMGCR  |     32|   0.0133| 0.0341| 6.96e-01|LD-aware IVW (random effects) |
+|Femoral neck BMD (Zheng 2015) |LDL-C             |PCSK9  |      2|   0.1755| 0.1592| 2.70e-01|LD-aware IVW (random effects) |
+|Femoral neck BMD (Zheng 2015) |Total cholesterol |HMGCR  |     16|   0.0096| 0.1233| 9.38e-01|LD-aware IVW (random effects) |
+|Femoral neck BMD (Zheng 2015) |Total cholesterol |PCSK9  |      1|   0.1516| 0.2001| 4.49e-01|Wald ratio                    |
+|Fractures (Donertas 2021)     |LDL-C             |HMGCR  |     43|  -0.0033| 0.0023| 1.50e-01|LD-aware IVW (random effects) |
+|Fractures (Donertas 2021)     |LDL-C             |NPC1L1 |      1|   0.0009| 0.0096| 9.26e-01|Wald ratio                    |
+|Fractures (Donertas 2021)     |LDL-C             |PCSK9  |      3|  -0.0008| 0.0026| 7.62e-01|LD-aware IVW (random effects) |
+|Fractures (Donertas 2021)     |Total cholesterol |HMGCR  |     26|   0.0037| 0.0020| 5.86e-02|LD-aware IVW (random effects) |
+|Fractures (Donertas 2021)     |Total cholesterol |NPC1L1 |      1|   0.0010| 0.0103| 9.26e-01|Wald ratio                    |
+|Fractures (Donertas 2021)     |Total cholesterol |PCSK9  |      3|  -0.0007| 0.0028| 8.17e-01|LD-aware IVW (random effects) |
+|Heel BMD (Morris 2019)        |LDL-C             |HMGCR  |     37|  -0.0763| 0.0083| 0.00e+00|LD-aware IVW (random effects) |
+|Heel BMD (Morris 2019)        |LDL-C             |PCSK9  |      3|  -0.0226| 0.0209| 2.79e-01|LD-aware IVW (random effects) |
+|Heel BMD (Morris 2019)        |Total cholesterol |HMGCR  |     25|  -0.0830| 0.0115| 0.00e+00|LD-aware IVW (random effects) |
+|Heel BMD (Morris 2019)        |Total cholesterol |PCSK9  |      3|  -0.0263| 0.0193| 1.72e-01|LD-aware IVW (random effects) |
+|Heel eBMD (Chai 2026)         |LDL-C             |HMGCR  |     36|  -0.1128| 0.0282| 6.19e-05|LD-aware IVW (random effects) |
+|Heel eBMD (Chai 2026)         |LDL-C             |NPC1L1 |      1|   0.0104| 0.0640| 8.70e-01|Wald ratio                    |
+|Heel eBMD (Chai 2026)         |LDL-C             |PCSK9  |      3|  -0.0235| 0.0235| 3.17e-01|LD-aware IVW (random effects) |
+|Heel eBMD (Chai 2026)         |Total cholesterol |HMGCR  |     24|  -0.1185| 0.0278| 2.07e-05|LD-aware IVW (random effects) |
+|Heel eBMD (Chai 2026)         |Total cholesterol |NPC1L1 |      1|   0.0112| 0.0688| 8.70e-01|Wald ratio                    |
+|Heel eBMD (Chai 2026)         |Total cholesterol |PCSK9  |      3|  -0.0284| 0.0211| 1.79e-01|LD-aware IVW (random effects) |
+|Vitamin D (MGI-BioVU)         |LDL-C             |HMGCR  |     11|  -0.2917| 0.1407| 3.82e-02|LD-aware IVW (random effects) |
+|Vitamin D (MGI-BioVU)         |LDL-C             |NPC1L1 |      1|  -0.7595| 1.4346| 5.97e-01|Wald ratio                    |
+|Vitamin D (MGI-BioVU)         |Total cholesterol |HMGCR  |     10|  -0.1384| 0.2155| 5.21e-01|LD-aware IVW (random effects) |
+|Vitamin D (MGI-BioVU)         |Total cholesterol |NPC1L1 |      1|  -0.8162| 1.5417| 5.97e-01|Wald ratio                    |
+
+
+:::
+:::
+
+
+
+::: {.cell}
+
+```{.r .cell-code}
+contrast_pair <- function(df, ref = "HMGCR", comparator) {
+  df %>%
+    filter(gene %in% c(ref, comparator)) %>%
+    select(outcome, exposure, gene, estimate, se) %>%
+    pivot_wider(names_from = gene, values_from = c(estimate, se)) %>%
+    filter(if_all(everything(), ~ !is.na(.x))) %>%
+    mutate(
+      comparison  = str_glue("{ref} vs {comparator}"),
+      difference  = .data[[paste0("estimate_", ref)]] -
+                    .data[[paste0("estimate_", comparator)]],
+      se_diff     = sqrt(.data[[paste0("se_", ref)]]^2 +
+                         .data[[paste0("se_", comparator)]]^2),
+      z           = difference / se_diff,
+      p_difference = 2 * pnorm(-abs(z))
+    ) %>%
+    select(outcome, exposure, comparison,
+           b_ref = !!sym(paste0("estimate_", ref)),
+           b_comp = !!sym(paste0("estimate_", comparator)),
+           difference, se_diff, z, p_difference)
+}
+
+locus_contrasts <- bind_rows(
+  contrast_pair(primary_estimates, "HMGCR", "PCSK9"),
+  contrast_pair(primary_estimates, "HMGCR", "NPC1L1")
+)
+
+locus_contrasts %>%
+  mutate(across(c(b_ref, b_comp, difference, se_diff), ~round(.x, 4)),
+         z = round(z, 2), p_difference = signif(p_difference, 3)) %>%
+  arrange(comparison, outcome, exposure) %>%
+  kable(caption = paste0(
+    "Formal two-sided Z-test for a difference between drug-target loci. ",
+    "b_ref = HMGCR; b_comp = comparator."))
+```
+
+::: {.cell-output-display}
+
+
+Table: Formal two-sided Z-test for a difference between drug-target loci. b_ref = HMGCR; b_comp = comparator.
+
+|outcome                       |exposure          |comparison      |   b_ref|  b_comp| difference| se_diff|     z| p_difference|
+|:-----------------------------|:-----------------|:---------------|-------:|-------:|----------:|-------:|-----:|------------:|
+|Fractures (Donertas 2021)     |LDL-C             |HMGCR vs NPC1L1 | -0.0033|  0.0009|    -0.0042|  0.0099| -0.43|      0.66800|
+|Fractures (Donertas 2021)     |Total cholesterol |HMGCR vs NPC1L1 |  0.0037|  0.0010|     0.0028|  0.0105|  0.26|      0.79300|
+|Heel eBMD (Chai 2026)         |LDL-C             |HMGCR vs NPC1L1 | -0.1128|  0.0104|    -0.1233|  0.0699| -1.76|      0.07790|
+|Heel eBMD (Chai 2026)         |Total cholesterol |HMGCR vs NPC1L1 | -0.1185|  0.0112|    -0.1298|  0.0742| -1.75|      0.08030|
+|Vitamin D (MGI-BioVU)         |LDL-C             |HMGCR vs NPC1L1 | -0.2917| -0.7595|     0.4678|  1.4415|  0.32|      0.74600|
+|Vitamin D (MGI-BioVU)         |Total cholesterol |HMGCR vs NPC1L1 | -0.1384| -0.8162|     0.6777|  1.5567|  0.44|      0.66300|
+|Femoral neck BMD (Zheng 2015) |LDL-C             |HMGCR vs PCSK9  |  0.0133|  0.1755|    -0.1622|  0.1628| -1.00|      0.31900|
+|Femoral neck BMD (Zheng 2015) |Total cholesterol |HMGCR vs PCSK9  |  0.0096|  0.1516|    -0.1420|  0.2351| -0.60|      0.54600|
+|Fractures (Donertas 2021)     |LDL-C             |HMGCR vs PCSK9  | -0.0033| -0.0008|    -0.0025|  0.0035| -0.72|      0.46900|
+|Fractures (Donertas 2021)     |Total cholesterol |HMGCR vs PCSK9  |  0.0037| -0.0007|     0.0044|  0.0034|  1.27|      0.20300|
+|Heel BMD (Morris 2019)        |LDL-C             |HMGCR vs PCSK9  | -0.0763| -0.0226|    -0.0537|  0.0225| -2.38|      0.01720|
+|Heel BMD (Morris 2019)        |Total cholesterol |HMGCR vs PCSK9  | -0.0830| -0.0263|    -0.0566|  0.0225| -2.52|      0.01180|
+|Heel eBMD (Chai 2026)         |LDL-C             |HMGCR vs PCSK9  | -0.1128| -0.0235|    -0.0893|  0.0367| -2.43|      0.01500|
+|Heel eBMD (Chai 2026)         |Total cholesterol |HMGCR vs PCSK9  | -0.1185| -0.0284|    -0.0902|  0.0349| -2.58|      0.00986|
+
+
+:::
+:::
+
+
+### Cochran's Q across the three loci
+
+A single omnibus test of whether the drug targets give mutually consistent
+estimates. Significant heterogeneity means the loci are *not* interchangeable —
+which, when the drugs lower LDL-C equivalently, is the target-specificity claim.
+
+
+::: {.cell}
+
+```{.r .cell-code}
+locus_q <- primary_estimates %>%
+  group_by(outcome, exposure) %>%
+  filter(n() >= 2) %>%
+  summarise(k = n(), loci = paste(sort(gene), collapse = " / "),
+            w = list(1 / se^2), b = list(estimate), .groups = "drop") %>%
+  mutate(
+    pooled = map2_dbl(w, b, ~ sum(.x * .y) / sum(.x)),
+    Q      = pmap_dbl(list(w, b, pooled), ~ sum(..1 * (..2 - ..3)^2)),
+    df     = k - 1,
+    Q_p    = pchisq(Q, df, lower.tail = FALSE),
+    I2     = pmax(0, (Q - df) / Q)
+  ) %>%
+  select(outcome, exposure, k, loci, Q, df, Q_p, I2)
+
+locus_q %>%
+  mutate(Q = round(Q, 2), Q_p = signif(Q_p, 3), I2 = round(I2, 2)) %>%
+  arrange(outcome, exposure) %>%
+  kable(caption = "Cochran's Q across drug-target loci, per outcome × exposure")
+```
+
+::: {.cell-output-display}
+
+
+Table: Cochran's Q across drug-target loci, per outcome × exposure
+
+|outcome                       |exposure          |  k|loci                   |    Q| df|    Q_p|   I2|
+|:-----------------------------|:-----------------|--:|:----------------------|----:|--:|------:|----:|
+|Femoral neck BMD (Zheng 2015) |LDL-C             |  2|HMGCR / PCSK9          | 0.99|  1| 0.3190| 0.00|
+|Femoral neck BMD (Zheng 2015) |Total cholesterol |  2|HMGCR / PCSK9          | 0.36|  1| 0.5460| 0.00|
+|Fractures (Donertas 2021)     |LDL-C             |  3|HMGCR / NPC1L1 / PCSK9 | 0.63|  2| 0.7310| 0.00|
+|Fractures (Donertas 2021)     |Total cholesterol |  3|HMGCR / NPC1L1 / PCSK9 | 1.64|  2| 0.4410| 0.00|
+|Heel BMD (Morris 2019)        |LDL-C             |  2|HMGCR / PCSK9          | 5.68|  1| 0.0172| 0.82|
+|Heel BMD (Morris 2019)        |Total cholesterol |  2|HMGCR / PCSK9          | 6.34|  1| 0.0118| 0.84|
+|Heel eBMD (Chai 2026)         |LDL-C             |  3|HMGCR / NPC1L1 / PCSK9 | 7.05|  2| 0.0295| 0.72|
+|Heel eBMD (Chai 2026)         |Total cholesterol |  3|HMGCR / NPC1L1 / PCSK9 | 7.71|  2| 0.0212| 0.74|
+|Vitamin D (MGI-BioVU)         |LDL-C             |  2|HMGCR / NPC1L1         | 0.11|  1| 0.7460| 0.00|
+|Vitamin D (MGI-BioVU)         |Total cholesterol |  2|HMGCR / NPC1L1         | 0.19|  1| 0.6630| 0.00|
+
+
+:::
+:::
+
+
+---
+
 ## Visualisation
 
 ### Forest Plot — All Outcomes × All Targets
@@ -3153,6 +3723,24 @@ if (nrow(npc1l1_relaxed_mr)) {
 recovery %>%
   write_csv("Instrument Recovery - Morris vs Chai.csv")
 
+# ── LD-aware re-estimation and between-locus contrasts ──────────────────────
+ld_aware_mr %>%
+  mutate(across(c(estimate, se, ci_lo, ci_hi, max_r, mean_r), ~round(.x, 5)),
+         p_value = signif(p_value, 3)) %>%
+  select(outcome, exposure, gene, ld_handling, effects, n_snps,
+         estimate, se, ci_lo, ci_hi, p_value, Q, Q_p,
+         max_r, mean_r, n_ld_dropped, n_ld_flipped) %>%
+  write_csv("MR Results - Drug Target BMD LD-Aware.csv")
+
+locus_contrasts %>%
+  mutate(across(c(b_ref, b_comp, difference, se_diff, z), ~round(.x, 5)),
+         p_difference = signif(p_difference, 3)) %>%
+  write_csv("MR Results - Between-Locus Difference Tests.csv")
+
+locus_q %>%
+  mutate(across(c(Q, I2), ~round(.x, 4)), Q_p = signif(Q_p, 3)) %>%
+  write_csv("MR Results - Between-Locus Heterogeneity.csv")
+
 cat("Wrote comparison and sensitivity CSVs\n")
 ```
 
@@ -3181,16 +3769,16 @@ sessionInfo()
 ::: {.cell-output .cell-output-stdout}
 
 ```
-R version 4.6.1 (2026-06-24)
+R version 4.6.2 (2026-10-29)
 Platform: aarch64-apple-darwin23
-Running under: macOS Tahoe 26.6.2
+Running under: macOS Golden Gate 27.2
 
 Matrix products: default
 BLAS:   /Library/Frameworks/R.framework/Versions/4.6/Resources/lib/libRblas.0.dylib 
 LAPACK: /Library/Frameworks/R.framework/Versions/4.6/Resources/lib/libRlapack.dylib;  LAPACK version 3.12.1
 
 locale:
-[1] en_US.UTF-8/en_US.UTF-8/en_US.UTF-8/C/en_US.UTF-8/en_US.UTF-8
+[1] en_US/en_US/en_US/C/en_US/en_US
 
 time zone: America/Detroit
 tzcode source: internal
@@ -3211,39 +3799,39 @@ loaded via a namespace (and not attached):
  [5] fastmap_1.2.0                 lazyeval_0.2.3               
  [7] digest_0.6.39                 timechange_0.4.0             
  [9] lifecycle_1.0.5               arrangements_1.1.10          
-[11] survival_3.8-6                magrittr_2.0.5               
-[13] compiler_4.6.1                rlang_1.3.0                  
-[15] iterpc_0.4.2                  tools_4.6.1                  
-[17] utf8_1.2.6                    yaml_2.3.12                  
-[19] labeling_0.4.3                htmlwidgets_1.6.4            
-[21] bit_4.6.0                     curl_7.1.0                   
-[23] xml2_1.6.0                    RColorBrewer_1.1-3           
-[25] withr_3.0.3                   numDeriv_2016.8-1.1          
-[27] grid_4.6.1                    MendelianRandomization_0.10.0
-[29] scales_1.4.0                  iterators_1.0.14             
-[31] MASS_7.3-65                   cli_3.6.6                    
-[33] crayon_1.5.3                  rmarkdown_2.31               
-[35] generics_0.1.4                otel_0.2.0                   
-[37] rstudioapi_0.19.0             robustbase_0.99-7            
-[39] httr_1.4.8                    tzdb_0.5.0                   
-[41] rjson_0.2.23                  splines_4.6.1                
-[43] parallel_4.6.1                vctrs_0.7.3                  
-[45] glmnet_5.0                    Matrix_1.7-5                 
-[47] jsonlite_2.0.0                SparseM_1.84-2               
-[49] hms_1.1.4                     bit64_4.8.2                  
-[51] systemfonts_1.3.2             foreach_1.5.2                
-[53] plotly_4.12.0                 glue_1.8.1                   
-[55] DEoptimR_1.2-0                codetools_0.2-20             
-[57] stringi_1.8.7                 gtable_0.3.6                 
-[59] shape_1.4.6.1                 gmp_0.7-5.1                  
-[61] pillar_1.11.1                 htmltools_0.5.9              
-[63] quantreg_6.1                  R6_2.6.1                     
-[65] textshaping_1.0.5             vroom_1.7.1                  
-[67] evaluate_1.0.5                lattice_0.22-9               
-[69] MatrixModels_0.5-4            Rcpp_1.1.1-1.1               
-[71] svglite_2.2.2                 nlme_3.1-169                 
-[73] mgcv_1.9-4                    xfun_0.59                    
-[75] pkgconfig_2.0.3              
+[11] survival_3.8-12               magrittr_2.0.5               
+[13] compiler_4.6.2                rlang_1.3.0                  
+[15] iterpc_0.4.2                  tools_4.6.2                  
+[17] genetics.binaRies_0.1.2       utf8_1.2.6                   
+[19] yaml_2.3.12                   labeling_0.4.3               
+[21] htmlwidgets_1.6.4             bit_4.6.0                    
+[23] curl_7.1.0                    xml2_1.6.0                   
+[25] RColorBrewer_1.1-3            withr_3.0.3                  
+[27] numDeriv_2016.8-1.1           grid_4.6.2                   
+[29] MendelianRandomization_0.10.0 scales_1.4.0                 
+[31] iterators_1.0.14              MASS_7.3-66                  
+[33] cli_3.6.6                     crayon_1.5.3                 
+[35] rmarkdown_2.31                generics_0.1.4               
+[37] otel_0.2.0                    rstudioapi_0.19.0            
+[39] robustbase_0.99-7             httr_1.4.8                   
+[41] tzdb_0.5.0                    rjson_0.2.23                 
+[43] splines_4.6.2                 parallel_4.6.2               
+[45] vctrs_0.7.3                   glmnet_5.0                   
+[47] Matrix_1.7-6                  jsonlite_2.0.0               
+[49] SparseM_1.84-2                hms_1.1.4                    
+[51] bit64_4.8.2                   systemfonts_1.3.2            
+[53] foreach_1.5.2                 plotly_4.12.0                
+[55] glue_1.8.1                    DEoptimR_1.2-0               
+[57] codetools_0.2-20              stringi_1.8.9                
+[59] gtable_0.3.6                  shape_1.4.6.1                
+[61] gmp_0.7-5.1                   pillar_1.11.1                
+[63] htmltools_0.5.9               quantreg_6.1                 
+[65] R6_2.6.1                      textshaping_1.0.5            
+[67] vroom_1.7.1                   evaluate_1.0.5               
+[69] lattice_0.23-1                MatrixModels_0.5-4           
+[71] Rcpp_1.1.1-1.1                svglite_2.2.2                
+[73] nlme_3.1-171                  mgcv_1.9-4                   
+[75] xfun_0.59                     pkgconfig_2.0.3              
 ```
 
 

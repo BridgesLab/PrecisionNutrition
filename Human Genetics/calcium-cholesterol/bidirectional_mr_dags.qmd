@@ -1,0 +1,268 @@
+---
+title: "Directed Acyclic Graphs for Bidirectional MR: Calcium ↔ Cholesterol"
+author: "Dave Bridges"
+date: today
+editor: source
+format:
+  html:
+    toc: true
+    toc-location: right
+    keep-md: true
+    code-fold: true
+    code-summary: "Show the code"
+    fig-path: "figures/"
+theme: journal
+execute:
+  echo: true
+  warning: false
+---
+
+```{r global-options}
+#| echo: false
+#| message: false
+library(tidyverse)
+library(dagitty)
+library(ggdag)
+library(ggrepel)
+library(patchwork)
+
+color_scheme <- c("#00274c", "#ffcb05")
+
+COL_IV           <- "#ffcb05"   # Maize  — instrument
+COL_EXP          <- "#00274c"   # Blue   — exposure
+COL_OUT          <- "#1f78b4"   # Steel  — outcome
+COL_LATENT       <- "#888888"   # Gray   — unmeasured confounder
+COL_ARROW        <- "#333333"
+COL_LATENT_ARROW <- "#aaaaaa"
+
+node_colors <- c(
+  Instrument = COL_IV,
+  Exposure   = COL_EXP,
+  Outcome    = COL_OUT,
+  Latent     = COL_LATENT
+)
+
+dag_theme <- theme_void(base_size = 13) +
+  theme(
+    plot.title      = element_text(size = 14, face = "bold", hjust = 0.5,
+                                   color = "#00274c"),
+    plot.subtitle   = element_text(size = 11, hjust = 0.5, color = "#555555"),
+    plot.background = element_rect(fill = "white", color = NA),
+    legend.position = "none"
+  )
+
+# Shorten edge coordinates so arrows don't overlap node circles.
+# r is the shrink amount in data-coordinate units.
+prep_edges <- function(td, r = 0.14) {
+  td$data |>
+    filter(!is.na(xend)) |>
+    mutate(
+      dx  = xend - x,
+      dy  = yend - y,
+      len = sqrt(dx^2 + dy^2),
+      xs  = x    + r * dx / len,
+      ys  = y    + r * dy / len,
+      xe  = xend - r * dx / len,
+      ye  = yend - r * dy / len,
+      is_latent = (name == "U" | to == "U")
+    )
+}
+
+draw_dag <- function(td, dag_title, dag_subtitle) {
+  ed <- prep_edges(td)
+  nd <- td$data |>
+    select(name, x, y, node_type, label) |>
+    distinct(name, .keep_all = TRUE) |>
+    filter(!is.na(x))
+
+  ggplot() +
+    # solid arrows (non-U edges)
+    geom_segment(
+      data  = filter(ed, !is_latent),
+      aes(x = xs, y = ys, xend = xe, yend = ye),
+      colour    = COL_ARROW,
+      linewidth = 0.9,
+      arrow     = arrow(length = unit(8, "pt"), type = "closed")
+    ) +
+    # dashed arrows (U edges — unmeasured confounding)
+    geom_segment(
+      data  = filter(ed, is_latent),
+      aes(x = xs, y = ys, xend = xe, yend = ye),
+      colour    = COL_LATENT_ARROW,
+      linewidth = 0.7,
+      linetype  = "dashed",
+      arrow     = arrow(length = unit(7, "pt"), type = "open")
+    ) +
+    # node circles
+    geom_point(
+      data  = nd,
+      aes(x = x, y = y, colour = node_type),
+      size  = 22,
+      alpha = 0.85
+    ) +
+    # node labels (ggrepel keeps them from overlapping)
+    geom_label_repel(
+      data          = nd,
+      aes(x = x, y = y, label = label),
+      size          = 3.2,
+      fontface      = "bold",
+      fill          = "white",
+      colour        = "#222222",
+      box.padding   = 0.5,
+      label.padding = unit(0.25, "lines"),
+      label.size    = 0.3,
+      seed          = 42,
+      max.overlaps  = 20
+    ) +
+    scale_colour_manual(values = node_colors) +
+    ggtitle(dag_title, subtitle = dag_subtitle) +
+    coord_cartesian(xlim = c(-0.6, 3.6), ylim = c(-0.55, 1.55)) +
+    dag_theme
+}
+```
+
+## Purpose
+
+These DAGs illustrate the two competing causal hypotheses for the
+cholesterol–calcium association tested in the bidirectional MR analysis.
+Both include an unmeasured confounding node (U) to show why observational
+associations alone cannot settle the direction, and to make the IV
+assumptions explicit.
+
+**IV assumptions** (required for valid MR):
+
+1. **Relevance** — the instrument associates with the exposure (Z → X).
+2. **Independence** — the instrument is independent of all confounders
+   (no Z ← U path).
+3. **Exclusion restriction** — the instrument affects the outcome only
+   through the exposure (no Z → Y direct path).
+
+---
+
+## Hypothesis 1: Cholesterol → Calcium (supported)
+
+Genetic variants that instrument *cholesterol* (e.g. cis-HMGCR SNPs)
+are used as instruments. If the causal arrow runs Chol → Ca, these
+instruments should predict calcium in proportion to their cholesterol
+effect.
+
+```{r dag-chol-ca}
+#| fig-width: 7
+#| fig-height: 4
+#| fig-cap: "DAG for Cholesterol → Calcium MR. IV = genome-wide cholesterol instruments (e.g. HMGCR cis-SNPs). U = unmeasured confounders (diet, lifestyle, shared metabolic factors). Dashed arrows from U indicate unobserved confounding. Absence of a direct IV → Calcium arrow encodes the exclusion restriction."
+
+dag_chol_ca <- dagify(
+  Calcium     ~ Cholesterol + U,
+  Cholesterol ~ IV          + U,
+  exposure = "Cholesterol",
+  outcome  = "Calcium",
+  latent   = "U",
+  labels   = c(
+    IV          = "Cholesterol\nInstruments\n(e.g. HMGCR SNPs)",
+    Cholesterol = "Serum\nCholesterol",
+    Calcium     = "Serum\nCalcium",
+    U           = "Unmeasured\nConfounders"
+  ),
+  coords = list(
+    x = c(IV = 0,   Cholesterol = 1.5, Calcium = 3,   U = 1.5),
+    y = c(IV = 1,   Cholesterol = 1,   Calcium = 1,   U = 0)
+  )
+)
+
+tidy_dag1 <- tidy_dagitty(dag_chol_ca)
+tidy_dag1$data <- tidy_dag1$data |>
+  mutate(node_type = case_when(
+    name == "IV"          ~ "Instrument",
+    name == "Cholesterol" ~ "Exposure",
+    name == "Calcium"     ~ "Outcome",
+    name == "U"           ~ "Latent",
+    TRUE                  ~ "Instrument"
+  ))
+
+draw_dag(
+  tidy_dag1,
+  "Hypothesis 1: Cholesterol → Calcium",
+  "IV assumptions: relevance ✓  |  independence ✓  |  exclusion restriction ✓"
+)
+```
+
+---
+
+## Hypothesis 2: Calcium → Cholesterol (null in human MR)
+
+Genetic variants that instrument *calcium* are used as instruments.
+If the causal arrow runs Ca → Chol, these instruments should predict
+cholesterol. In the human bidirectional MR this direction was not
+supported (β ≈ 0.03, p = 0.39).
+
+```{r dag-ca-chol}
+#| fig-width: 7
+#| fig-height: 4
+#| fig-cap: "DAG for Calcium → Cholesterol MR. IV = genome-wide serum calcium instruments (277 SNPs, R² = 0.064, F = 95). U = unmeasured confounders. Human MR result: β = 0.032, p = 0.39 — consistent with no causal effect of calcium on cholesterol."
+
+dag_ca_chol <- dagify(
+  Cholesterol ~ Calcium + U,
+  Calcium     ~ IV      + U,
+  exposure = "Calcium",
+  outcome  = "Cholesterol",
+  latent   = "U",
+  labels   = c(
+    IV          = "Calcium\nInstruments\n(277 SNPs)",
+    Calcium     = "Serum\nCalcium",
+    Cholesterol = "Serum\nCholesterol",
+    U           = "Unmeasured\nConfounders"
+  ),
+  coords = list(
+    x = c(IV = 0, Calcium = 1.5, Cholesterol = 3, U = 1.5),
+    y = c(IV = 1, Calcium = 1,   Cholesterol = 1, U = 0)
+  )
+)
+
+tidy_dag2 <- tidy_dagitty(dag_ca_chol)
+tidy_dag2$data <- tidy_dag2$data |>
+  mutate(node_type = case_when(
+    name == "IV"          ~ "Instrument",
+    name == "Calcium"     ~ "Exposure",
+    name == "Cholesterol" ~ "Outcome",
+    name == "U"           ~ "Latent",
+    TRUE                  ~ "Instrument"
+  ))
+
+draw_dag(
+  tidy_dag2,
+  "Hypothesis 2: Calcium → Cholesterol",
+  "Human MR result: β = 0.032, p = 0.39  —  NOT supported"
+)
+```
+
+---
+
+## Side-by-side comparison
+
+```{r dag-combined}
+#| fig-width: 13
+#| fig-height: 4.5
+#| fig-cap: "Both hypotheses side by side. Left: Cholesterol → Calcium (supported; β = 0.065, p = 5.8×10⁻⁴ for total cholesterol). Right: Calcium → Cholesterol (null; β = 0.032, p = 0.39). Colour scheme: yellow = instrument, dark blue = exposure, steel blue = outcome, grey = unmeasured confounder. Dashed arrows = unmeasured confounding."
+
+p1 <- draw_dag(
+  tidy_dag1,
+  "Hypothesis 1: Cholesterol → Calcium",
+  "β = 0.065 (IVW), p = 5.8×10⁻⁴  ✓  Supported"
+)
+
+p2 <- draw_dag(
+  tidy_dag2,
+  "Hypothesis 2: Calcium → Cholesterol",
+  "β = 0.032 (IVW), p = 0.39  ✗  Not supported"
+)
+
+p1 + p2
+```
+
+---
+
+## Session info
+
+```{r session-info}
+sessionInfo()
+```

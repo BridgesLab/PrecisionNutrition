@@ -259,6 +259,19 @@ Following the same approach as the calcium drug-target MR:
 - **PCSK9**: strict clumping at `r²<0.001`
 - **NPC1L1**: strict clumping at `r²<0.001`
 
+::: {.callout-important}
+## The HMGCR instruments are correlated, and the estimators below assume they are not
+
+`r²<0.30` is the convention from the statin drug-target MR literature, but it
+buys instrument density at the cost of independence. Every estimator in the
+`mr-engine` chunk (IVW-RE, weighted median, MR-Egger) assumes independent
+instruments. The headline HMGCR estimates in this document therefore come in two
+versions, and the LD-aware one is the one to quote:
+
+see [LD-Aware Re-Estimation of the HMGCR Allele Score](#ld-aware-re-estimation-of-the-hmgcr-allele-score).
+PCSK9 and NPC1L1 at `r²<0.001` are unaffected and act as the internal control.
+:::
+
 ```{r finalise-instruments}
 #| label: finalise-instruments
 #| cache: true
@@ -1809,6 +1822,369 @@ loo_summary %>%
 
 ---
 
+## LD-Aware Re-Estimation of the HMGCR Allele Score
+
+The HMGCR allele score is clumped at `r² < 0.30`, so its instruments are
+**correlated by construction**. Every estimator in the `mr-engine` chunk above —
+IVW-RE, weighted median, MR-Egger — assumes the instruments are independent.
+When they are not, the ratio estimates are not independent draws, the weights
+are wrong, and the standard error does not describe the sampling distribution of
+the estimate. This is not a fine-print caveat: it affects the two numbers this
+analysis exists to produce.
+
+PCSK9 and NPC1L1 are clumped at `r² < 0.001` and are genuinely near-independent,
+so they serve as an internal control — a correctly specified LD-aware estimator
+should barely move them.
+
+This section re-estimates every target with `MendelianRandomization::mr_ivw(correl = TRUE)`
+using a 1000 Genomes EUR correlation matrix, and reports fixed- *and*
+random-effects versions of both the naive and the LD-aware estimator so that
+the LD contribution can be separated from the fixed/random-effects contribution.
+
+### Resolving an LD reference panel
+
+The correlation matrix can come from a local PLINK panel (preferred — no API
+dependency, and it keeps working when the OpenGWAS token expires) or from
+`ieugwasr::ld_matrix()`. Either way the signs must be aligned to the
+**harmonised effect allele**: an LD reference reports *r* with respect to its
+own counted allele, which is not necessarily ours, and an unflipped *r* is a
+silent sign error rather than a visible failure.
+
+To make this self-contained, drop a 1000G EUR PLINK trio at
+`raw_data/reference/EUR.{bed,bim,fam}` (already gitignored), or set
+`options(cc.ld_panel = "/path/to/EUR")`.
+
+```{r ld-panel-helpers}
+#| label: ld-panel-helpers
+
+resolve_ld_panel <- function() {
+  candidates <- c(
+    getOption("cc.ld_panel", default = NA_character_),
+    Sys.getenv("CC_LD_PANEL", unset = NA_character_),
+    "raw_data/reference/EUR",
+    "~/Desktop/Nicotine Drug Target MR/data/cache/EUR"
+  )
+  for (p in candidates) {
+    if (is.na(p) || !nzchar(p)) next
+    pp <- path.expand(p)
+    if (file.exists(paste0(pp, ".bed")) &&
+        file.exists(paste0(pp, ".bim")) &&
+        file.exists(paste0(pp, ".fam"))) return(pp)
+  }
+  NA_character_
+}
+
+LD_PANEL <- resolve_ld_panel()
+
+if (is.na(LD_PANEL)) {
+  message("No local PLINK panel found — falling back to ieugwasr::ld_matrix(). ",
+          "This requires a valid OPENGWAS_JWT.")
+} else {
+  message("Using local LD panel: ", LD_PANEL)
+}
+
+flip_strand <- function(a) chartr("ACGT", "TGCA", a)
+
+# Align an LD matrix so r is expressed w.r.t. the harmonised effect allele.
+# Returns NULL rather than a silently mis-signed matrix.
+align_ld <- function(R, panel_a1, panel_a2, panel_rsid, rsids, ea, oa) {
+  idx <- match(panel_rsid, rsids)
+  e <- ea[idx]; o <- oa[idx]
+
+  same <- (panel_a1 == e & panel_a2 == o) |
+          (panel_a1 == flip_strand(e) & panel_a2 == flip_strand(o))
+  swap <- (panel_a1 == o & panel_a2 == e) |
+          (panel_a1 == flip_strand(o) & panel_a2 == flip_strand(e))
+
+  keep <- (same | swap) & !is.na(same) & !is.na(swap)
+  if (sum(keep) < 2) return(NULL)
+
+  s <- ifelse(swap[keep], -1, 1)
+  R <- R[keep, keep, drop = FALSE]
+  R <- diag(s) %*% R %*% diag(s)
+  R[is.na(R)] <- 0
+  diag(R) <- 1
+  dimnames(R) <- list(panel_rsid[keep], panel_rsid[keep])
+
+  list(R = R, rsid = panel_rsid[keep],
+       n_used    = sum(keep),
+       n_flipped = sum(s == -1),
+       max_r     = if (sum(keep) > 1) max(abs(R[upper.tri(R)])) else NA_real_,
+       mean_r    = if (sum(keep) > 1) mean(abs(R[upper.tri(R)])) else NA_real_)
+}
+
+ld_from_plink <- function(rsids, ea, oa, bfile) {
+  td <- tempfile(); dir.create(td)
+  snpfile <- file.path(td, "snps.txt")
+  writeLines(unique(rsids), snpfile)
+
+  system2(genetics.binaRies::get_plink_binary(),
+          c("--bfile", shQuote(bfile), "--extract", shQuote(snpfile),
+            "--r", "square", "--make-just-bim",
+            "--out", shQuote(file.path(td, "ld"))),
+          stdout = FALSE, stderr = FALSE)
+
+  ldf <- file.path(td, "ld.ld"); bimf <- file.path(td, "ld.bim")
+  if (!file.exists(ldf) || !file.exists(bimf)) return(NULL)
+
+  bim <- data.table::fread(bimf, header = FALSE,
+                           col.names = c("chr", "rsid", "cm", "bp", "a1", "a2"))
+  R <- as.matrix(data.table::fread(ldf, header = FALSE))
+  if (nrow(R) != nrow(bim) || nrow(R) < 2) return(NULL)
+
+  align_ld(R, bim$a1, bim$a2, bim$rsid, rsids, ea, oa)
+}
+
+ld_from_api <- function(rsids, ea, oa) {
+  R <- tryCatch(ieugwasr::ld_matrix(rsids, pop = "EUR", with_alleles = TRUE),
+                error = function(e) { message("  ld_matrix failed: ", e$message); NULL })
+  if (is.null(R) || nrow(R) < 2) return(NULL)
+  parts <- str_split(rownames(R), "_", simplify = TRUE)
+  align_ld(R, parts[, 2], parts[, 3], parts[, 1], rsids, ea, oa)
+}
+
+get_ld <- function(rsids, ea, oa) {
+  if (!is.na(LD_PANEL)) ld_from_plink(rsids, ea, oa, LD_PANEL)
+  else                  ld_from_api(rsids, ea, oa)
+}
+```
+
+### Four estimators on identical data
+
+```{r ld-aware-mr}
+#| label: ld-aware-mr
+
+stopifnot(requireNamespace("MendelianRandomization", quietly = TRUE))
+
+ld_aware_mr <- harm_combined %>%
+  group_by(outcome, exposure_name, gene) %>%
+  group_map(~ {
+    d <- .x; key <- .y
+    if (nrow(d) < 2) return(tibble())
+    base <- tibble(outcome  = key$outcome,
+                   exposure = key$exposure_name,
+                   gene     = key$gene)
+
+    obj_ind <- MendelianRandomization::mr_input(
+      bx = d$beta_exp, bxse = d$se_exp,
+      by = d$beta_out_h, byse = d$se_out_h, snps = d$rsid)
+
+    grab <- function(fit, ld_label, eff_label, n, extra = NULL) {
+      base %>% mutate(
+        ld_handling = ld_label, effects = eff_label, n_snps = n,
+        estimate = fit$Estimate, se = fit$StdError, p_value = fit$Pvalue,
+        Q = fit$Heter.Stat[1], Q_p = fit$Heter.Stat[2],
+        max_r  = if (is.null(extra)) NA_real_ else extra$max_r,
+        mean_r = if (is.null(extra)) NA_real_ else extra$mean_r,
+        n_ld_dropped = if (is.null(extra)) NA_integer_
+                       else as.integer(nrow(d) - extra$n_used),
+        n_ld_flipped = if (is.null(extra)) NA_integer_
+                       else as.integer(extra$n_flipped))
+    }
+
+    out <- bind_rows(
+      grab(MendelianRandomization::mr_ivw(obj_ind, model = "fixed"),
+           "independence assumed", "fixed",  nrow(d)),
+      grab(MendelianRandomization::mr_ivw(obj_ind, model = "random"),
+           "independence assumed", "random", nrow(d))
+    )
+
+    al <- get_ld(d$rsid, d$ea, d$nea)
+    if (!is.null(al)) {
+      dd <- d[match(al$rsid, d$rsid), ]
+      obj_c <- MendelianRandomization::mr_input(
+        bx = dd$beta_exp, bxse = dd$se_exp,
+        by = dd$beta_out_h, byse = dd$se_out_h,
+        correlation = al$R, snps = dd$rsid)
+      for (m in c("fixed", "random")) {
+        fit <- tryCatch(
+          MendelianRandomization::mr_ivw(obj_c, correl = TRUE, model = m),
+          error = function(e) NULL)
+        if (!is.null(fit))
+          out <- bind_rows(out, grab(fit, "LD-aware", m, nrow(dd), al))
+      }
+    }
+    out
+  }, .keep = TRUE) %>%
+  bind_rows() %>%
+  mutate(ci_lo = estimate - 1.96 * se, ci_hi = estimate + 1.96 * se)
+
+ld_aware_mr %>%
+  filter(gene == "HMGCR", str_detect(outcome, "Heel")) %>%
+  mutate(across(c(estimate, se, ci_lo, ci_hi), ~round(.x, 4)),
+         across(c(max_r, mean_r), ~round(.x, 2)),
+         p_value = signif(p_value, 3), Q = round(Q, 1), Q_p = signif(Q_p, 3)) %>%
+  select(outcome, exposure, ld_handling, effects, n_snps,
+         estimate, se, p_value, Q, Q_p, max_r, mean_r) %>%
+  arrange(outcome, exposure, ld_handling, effects) %>%
+  kable(caption = paste0(
+    "HMGCR allele score on heel BMD — the LD contribution and the ",
+    "fixed/random-effects contribution, separated"))
+```
+
+### Did accounting for LD actually change anything?
+
+```{r ld-aware-shift}
+#| label: ld-aware-shift
+
+# max_r / mean_r are populated only on the LD-aware rows. Leaving them in the
+# frame makes pivot_wider treat them as part of the row key, which silently
+# splits each locus into two half-empty rows instead of pairing the estimators.
+# Pivot on the estimates alone, then join the LD diagnostics back on.
+ld_diagnostics <- ld_aware_mr %>%
+  filter(ld_handling == "LD-aware", effects == "random") %>%
+  select(outcome, exposure, gene, max_r, mean_r, n_ld_dropped, n_ld_flipped)
+
+ld_shift <- ld_aware_mr %>%
+  filter(effects == "random") %>%
+  select(outcome, exposure, gene, ld_handling, estimate, se, p_value) %>%
+  pivot_wider(names_from = ld_handling,
+              values_from = c(estimate, se, p_value),
+              names_sep = " | ") %>%
+  left_join(ld_diagnostics, by = c("outcome", "exposure", "gene")) %>%
+  mutate(
+    # Percent change of an estimate that is indistinguishable from zero is
+    # arithmetic noise (it runs to four figures when the denominator is ~0),
+    # so only report it where there was a non-null estimate to change.
+    pct_change_estimate = if_else(
+      `p_value | independence assumed` < 0.05,
+      100 * (`estimate | LD-aware` / `estimate | independence assumed` - 1),
+      NA_real_),
+    se_ratio            = `se | LD-aware` / `se | independence assumed`
+  )
+
+ld_shift %>%
+  filter(!is.na(`estimate | LD-aware`)) %>%
+  mutate(across(starts_with("estimate"), ~round(.x, 4)),
+         across(starts_with("se |"), ~round(.x, 4)),
+         across(starts_with("p_value"), ~signif(.x, 3)),
+         pct_change_estimate = round(pct_change_estimate, 1),
+         se_ratio = round(se_ratio, 2),
+         max_r = round(max_r, 2)) %>%
+  select(outcome, exposure, gene, max_r,
+         `estimate | independence assumed`, `estimate | LD-aware`,
+         pct_change_estimate, se_ratio,
+         `p_value | independence assumed`, `p_value | LD-aware`) %>%
+  arrange(gene, outcome, exposure) %>%
+  kable(caption = paste0(
+    "Effect of modelling instrument correlation. Targets clumped at ",
+    "r² < 0.001 (PCSK9, NPC1L1) are the internal control and should barely ",
+    "move; HMGCR (r² < 0.30) is where the assumption bites."))
+```
+
+---
+
+## Formal Between-Locus Difference Tests
+
+The target-specificity argument — *HMGCR* positive, *PCSK9* and *NPC1L1* null —
+has so far rested on comparing two p-values, which is not a test of whether the
+estimates differ. A locus can be "significant" and another "null" while their
+confidence intervals overlap almost entirely.
+
+`HMGCR` (chr5), `PCSK9` (chr1) and `NPC1L1` (chr7) draw on disjoint instrument
+sets on different chromosomes, so the two estimates are independent and
+$\mathrm{Var}(\hat\beta_1 - \hat\beta_2) = \mathrm{SE}_1^2 + \mathrm{SE}_2^2$.
+The outcome GWAS is shared, which induces some covariance, but with disjoint
+SNPs and $n \approx 4\times10^5$ it is negligible relative to the variances.
+
+Primary estimates are the **LD-aware random-effects IVW** where a target has
+≥2 instruments, and the Wald ratio where it has one.
+
+```{r primary-estimates-for-contrast}
+#| label: primary-estimates-for-contrast
+
+primary_estimates <- bind_rows(
+  ld_aware_mr %>%
+    filter(ld_handling == "LD-aware", effects == "random") %>%
+    select(outcome, exposure, gene, n_snps, estimate, se, p_value) %>%
+    mutate(basis = "LD-aware IVW (random effects)"),
+
+  harm_combined %>%
+    group_by(outcome, exposure_name, gene) %>%
+    filter(n() == 1) %>%
+    summarise(estimate = beta_out_h / beta_exp,
+              se       = abs(se_out_h / beta_exp),
+              n_snps   = 1L, .groups = "drop") %>%
+    transmute(outcome, exposure = exposure_name, gene, n_snps, estimate, se,
+              p_value = 2 * pnorm(-abs(estimate / se)),
+              basis = "Wald ratio")
+)
+
+primary_estimates %>%
+  mutate(across(c(estimate, se), ~round(.x, 4)), p_value = signif(p_value, 3)) %>%
+  arrange(outcome, exposure, gene) %>%
+  kable(caption = "Primary per-locus estimates used for the contrasts below")
+```
+
+```{r locus-difference-tests}
+#| label: locus-difference-tests
+
+contrast_pair <- function(df, ref = "HMGCR", comparator) {
+  df %>%
+    filter(gene %in% c(ref, comparator)) %>%
+    select(outcome, exposure, gene, estimate, se) %>%
+    pivot_wider(names_from = gene, values_from = c(estimate, se)) %>%
+    filter(if_all(everything(), ~ !is.na(.x))) %>%
+    mutate(
+      comparison  = str_glue("{ref} vs {comparator}"),
+      difference  = .data[[paste0("estimate_", ref)]] -
+                    .data[[paste0("estimate_", comparator)]],
+      se_diff     = sqrt(.data[[paste0("se_", ref)]]^2 +
+                         .data[[paste0("se_", comparator)]]^2),
+      z           = difference / se_diff,
+      p_difference = 2 * pnorm(-abs(z))
+    ) %>%
+    select(outcome, exposure, comparison,
+           b_ref = !!sym(paste0("estimate_", ref)),
+           b_comp = !!sym(paste0("estimate_", comparator)),
+           difference, se_diff, z, p_difference)
+}
+
+locus_contrasts <- bind_rows(
+  contrast_pair(primary_estimates, "HMGCR", "PCSK9"),
+  contrast_pair(primary_estimates, "HMGCR", "NPC1L1")
+)
+
+locus_contrasts %>%
+  mutate(across(c(b_ref, b_comp, difference, se_diff), ~round(.x, 4)),
+         z = round(z, 2), p_difference = signif(p_difference, 3)) %>%
+  arrange(comparison, outcome, exposure) %>%
+  kable(caption = paste0(
+    "Formal two-sided Z-test for a difference between drug-target loci. ",
+    "b_ref = HMGCR; b_comp = comparator."))
+```
+
+### Cochran's Q across the three loci
+
+A single omnibus test of whether the drug targets give mutually consistent
+estimates. Significant heterogeneity means the loci are *not* interchangeable —
+which, when the drugs lower LDL-C equivalently, is the target-specificity claim.
+
+```{r locus-heterogeneity}
+#| label: locus-heterogeneity
+
+locus_q <- primary_estimates %>%
+  group_by(outcome, exposure) %>%
+  filter(n() >= 2) %>%
+  summarise(k = n(), loci = paste(sort(gene), collapse = " / "),
+            w = list(1 / se^2), b = list(estimate), .groups = "drop") %>%
+  mutate(
+    pooled = map2_dbl(w, b, ~ sum(.x * .y) / sum(.x)),
+    Q      = pmap_dbl(list(w, b, pooled), ~ sum(..1 * (..2 - ..3)^2)),
+    df     = k - 1,
+    Q_p    = pchisq(Q, df, lower.tail = FALSE),
+    I2     = pmax(0, (Q - df) / Q)
+  ) %>%
+  select(outcome, exposure, k, loci, Q, df, Q_p, I2)
+
+locus_q %>%
+  mutate(Q = round(Q, 2), Q_p = signif(Q_p, 3), I2 = round(I2, 2)) %>%
+  arrange(outcome, exposure) %>%
+  kable(caption = "Cochran's Q across drug-target loci, per outcome × exposure")
+```
+
+---
+
 ## Visualisation
 
 ### Forest Plot — All Outcomes × All Targets
@@ -1944,6 +2320,24 @@ if (nrow(npc1l1_relaxed_mr)) {
 
 recovery %>%
   write_csv("Instrument Recovery - Morris vs Chai.csv")
+
+# ── LD-aware re-estimation and between-locus contrasts ──────────────────────
+ld_aware_mr %>%
+  mutate(across(c(estimate, se, ci_lo, ci_hi, max_r, mean_r), ~round(.x, 5)),
+         p_value = signif(p_value, 3)) %>%
+  select(outcome, exposure, gene, ld_handling, effects, n_snps,
+         estimate, se, ci_lo, ci_hi, p_value, Q, Q_p,
+         max_r, mean_r, n_ld_dropped, n_ld_flipped) %>%
+  write_csv("MR Results - Drug Target BMD LD-Aware.csv")
+
+locus_contrasts %>%
+  mutate(across(c(b_ref, b_comp, difference, se_diff, z), ~round(.x, 5)),
+         p_difference = signif(p_difference, 3)) %>%
+  write_csv("MR Results - Between-Locus Difference Tests.csv")
+
+locus_q %>%
+  mutate(across(c(Q, I2), ~round(.x, 4)), Q_p = signif(Q_p, 3)) %>%
+  write_csv("MR Results - Between-Locus Heterogeneity.csv")
 
 cat("Wrote comparison and sensitivity CSVs\n")
 ```

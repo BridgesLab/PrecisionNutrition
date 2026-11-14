@@ -1,5 +1,5 @@
 ---
-title: "Mevalonate Pathway Genes → Heel eBMD: Drug-Target MR (FDPS, GGPS1) and Negative Controls (PDSS1, PDSS2, COQ2)"
+title: "Mevalonate Pathway and Prenyltransferase Genes → Heel eBMD: Drug-Target MR"
 date: today
 format:
   html:
@@ -11,302 +11,441 @@ fig-path: "figures/"
 
 ## Rationale
 
-The HMGCR drug-target MR shows β ≈ −0.115 for LDL-C–instrumented HMGCR → heel eBMD, while
-PCSK9 is null (β ≈ −0.014). This implicates the mevalonate pathway (not LDL-C lowering per se)
-in bone protection. Two specific hypotheses motivate testing further nodes:
+The HMGCR drug-target MR shows β ≈ −0.076 (LD-aware IVW) for LDL-C–instrumented
+*HMGCR* → heel eBMD, while *PCSK9* is null, and the two loci differ formally
+(Z-test p ≈ 0.017; see `drug_target_mr_bmd.qmd`). This implicates the mevalonate
+pathway rather than LDL-C lowering per se.
 
-1. **FDPS** (farnesyl diphosphate synthase, chr1): direct target of N-bisphosphonates — the
-   most potent clinical anti-resorptives. If mevalonate → bone works, blocking FDPS should
-   also associate with higher BMD.
+The open mechanistic question is **which branch below HMGCR** does the work, and
+it is not settled by the statin data alone. Two models make different
+predictions, and the distinction matters because nitrogen bisphosphonates
+(N-BPs) — the front-line anti-resorptives — sit on the same pathway:
 
-2. **GGPS1** (geranylgeranyl diphosphate synthase, chr1): immediately downstream of FDPS;
-   produces GGPP for Rho GTPase prenylation in osteoclasts. Aim 2B proposes an osteoclast-specific
-   Ggps1 KO. A genetic signal here would pre-validate the target.
+1. **Loss of protein prenylation.** Depleting GGPP strips the geranylgeranyl
+   anchor from small GTPases, disabling osteoclast resorptive machinery. Statins
+   and N-BPs would then converge on the same effector.
+2. **Toxic intermediate accumulation.** N-BPs inhibit FDPS, which causes
+   isopentenyl pyrophosphate (IPP) to accumulate. Under this model N-BP
+   cytotoxicity depends on *flux into* FDPS, so an upstream statin would reduce
+   it — the two drugs would be antagonistic, not convergent.
 
-3. **PDSS1 / PDSS2 / COQ2** (ubiquinone / CoQ10 synthesis): same FPP precursor, different
-   branch (→ decaprenyl-PP → CoQ10). No reason to expect a BMD signal. Serve as negative
-   controls: a null at these loci would sharpen the specificity argument for the
-   geranylgeranylation arm.
+   This is not speculative. Horlbeck et al. (*Cell* 2018;174:953–967.e22,
+   doi:10.1016/j.cell.2018.06.010) built a CRISPRi genetic-interaction map over
+   222,784 gene pairs in K562 and Jurkat cells and found that FDPS knockdown
+   raises IPP, that the accumulation "induces deoxynucleotide depletion, causing
+   replicative DNA damage and a synthetic-lethal interaction with the ATR/9-1-1
+   DNA repair pathway," and that lovastatin (HMGCR inhibition) blocks the IPP
+   accumulation and abolishes the interaction. A second, older route runs
+   through the ATP analogue ApppI inhibiting the mitochondrial adenine
+   nucleotide translocase (Mönkkönen et al., *Br J Pharmacol* 2006).
+
+   Ribonucleotide reductase is named as the likely proximal target but was
+   *inferred*, not demonstrated — the paper's wording is that IPP "directly or
+   indirectly" inhibits RNR, and no follow-up has pinned it down.
+
+   The important point for this project is that the chain is a
+   **replication-stress** mechanism: dNTP depletion, stalled forks, an ATR/9-1-1
+   checkpoint response. It therefore requires a replication fork. Mature
+   osteoclasts are multinucleated and post-mitotic, so the mechanism has no
+   obvious route to operate in them. The prediction is that IPP toxicity governs
+   osteoclast *precursor* survival while loss of prenylation governs *mature*
+   osteoclast function — two mechanisms in two compartments, not one mechanism
+   in dispute. N-BP-induced DNA damage itself is not new (Genome Biology 2009
+   10:R93 implicated DBF4, a replication-origin-firing factor, in N-BP
+   cytotoxicity), and mevalonate-pathway disruption has separately been reported
+   to deplete dNTPs and activate Chk1 (*BBA* 2015, at MVD — note that is an
+   *upstream* block, so it does not fit the IPP-accumulation model and is worth
+   reading before leaning on the specificity argument).
+
+Human genetics can separate these, because the two models implicate different
+genes. **Prenyltransferase loci are the most direct**: they abolish prenylation
+without touching isoprenoid flux at all, so a BMD signal there supports model 1
+with no toxic-intermediate confound.
+
+*GGPS1* is cleaner than it first appears, and the Horlbeck map is why.
+The synthetic-lethal interaction with the ATR/9-1-1 pathway (HUS1) is specific
+to **FDPS** — it is not seen for *GGPS1*, *MVK* or *HMGCR*. That dissociation is
+informative in both directions:
+
+- **The IPP/DNA-damage mechanism is an FDPS phenotype, not a mevalonate-pathway
+  phenotype.** Blocking upstream (HMGCR, MVK) gives less IPP, not more, so no
+  toxicity. Only FDPS blockade backs IPP up, because FDPS is its major consumer.
+- **It therefore does not apply to statins at all**, which is this project's
+  drug. The toxic-intermediate model is a bisphosphonate story.
+- **GGPS1 knockdown depletes GGPP without triggering the phenotype**, so the
+  "knocking out *Ggps1* also perturbs upstream pools" worry is empirically
+  answered: whatever IPP rise GGPS1 loss causes is not enough to produce the
+  DNA-damage phenotype. A *Ggps1* arm can be read as loss of geranylgeranylation.
+
+These are real negatives, not absences: Figure 1d tests two sgRNAs each against
+*HUS1* for *HMGCS1*, *HMGCR*, *GGPS1* and *FDPS*, and only *FDPS* interacts.
+Figure 1e shows the *FDPS*×*HUS1* synthetic lethality rescued by lovastatin, so
+HMGCR is negative both genetically and pharmacologically. Two sgRNAs is thin and
+CRISPRi knockdown is not a null, so a weak *GGPS1* knockdown could in principle
+give a false negative — but the *HMGCS1*/*HMGCR* negatives are mechanistically
+predicted (block upstream, get *less* IPP), which corroborates the panel.
+
+### Gene set
+
+| Gene | Role | Why it is here |
+|------|------|----------------|
+| **FDPS** | FPP synthase (a.k.a. FPPS/"FPS") | Direct N-BP target; the one node where IPP backs up |
+| **GGPS1** | GGPP synthase | Makes GGPP from FPP. Depletes GGPP *without* the IPP phenotype — see below |
+| **PGGT1B** | GGTase-I β subunit | **Prenylation-specific**: geranylgeranylates Rho/Rac/Rap. No flux effect |
+| **RABGGTA / RABGGTB** | Rab GGTase (GGTase-II) subunits | Prenylation-specific, Rab branch — the alternative to the Rho/Rac hypothesis |
+| **FNTB** | Farnesyltransferase β subunit | FPP branch (Ras); contrast against the GG branch |
+| **FNTA** | Shared α subunit of FTase **and** GGTase-I | Hits both branches; interpret with care |
+| **PDSS1 / PDSS2 / COQ2** | Ubiquinone (CoQ10) synthesis | Negative controls — same FPP precursor, non-prenylation branch |
+
+A signal at **PGGT1B** (and/or RABGGTA/B) with nulls at PDSS1/PDSS2/COQ2 is the
+cleanest available human-genetic support for the prenylation model.
+
+::: {.callout-warning}
+## Coordinate correction (2026-11-14)
+
+An earlier version of this file carried hand-entered hg19 coordinates, several
+of which were wrong — *GGPS1* by ~190 kb and *PDSS1* by ~440 kb, which
+mis-centres or misses the ±500 kb window — and the Ensembl gene IDs for *PDSS1*
+(`ENSG00000148154`) and *COQ2* (`ENSG00000173541`) pointed at different genes
+entirely, so those eQTL lookups were never querying the intended loci. All
+coordinates below are now taken from Ensembl GRCh37 and are verified against the
+REST API at render time when the network is reachable.
+
+Results produced before this date from `MR Results - Mevalonate Pathway BMD.csv`
+should be discarded, including the implausible single-SNP FDPS Wald ratio
+(β = −0.999), which came from a mis-centred window with a near-null exposure
+effect in the denominator.
+:::
 
 ### Instrument strategy
 
-- **FDPS**: cis-LDL-C instruments (same approach as HMGCR/PCSK9 in `drug_target_mr_bmd.qmd`).
-  FDPS is in the mevalonate pathway upstream of squalene synthase, so cis-SNPs may affect LDL-C.
-  Also run eQTL instruments as sensitivity.
-- **GGPS1 / PDSS1 / PDSS2 / COQ2**: eQTL instruments only. These genes do not directly
-  affect cholesterol synthesis (GGPS1 diverts FPP to geranylgeranylation; PDSS1/2 and COQ2
-  divert to ubiquinone), so LDL-C cis-instruments would be non-specific.
+- **FDPS**: LDL-C *cis*-instruments (parallel to HMGCR/PCSK9 in
+  `drug_target_mr_bmd.qmd`) **and** eQTL instruments. FDPS sits upstream of
+  squalene synthase, so its *cis*-SNPs can plausibly move LDL-C.
+- **All other genes**: eQTL instruments only. These genes divert FPP away from
+  sterol synthesis (or act downstream of it entirely), so LDL-C *cis*-instruments
+  would not be specific — and in practice are so weak that the ratio estimate
+  explodes.
 
-eQTLs sourced from eQTLGen whole blood (OpenGWAS `eqtl-a-ENSG...`), the same tissue used for
-the existing HMGCR eQTL analysis. Outcome: Heel eBMD Morris 2019 (`ebi-a-GCST006979`,
-n = 426,824).
+eQTLs come from eQTLGen whole blood (OpenGWAS `eqtl-a-ENSG…`), matching the
+existing HMGCR eQTL analysis. Outcome: heel eBMD, Morris 2019
+(`ebi-a-GCST006979`, n = 426,824).
 
 ```{r setup, message=FALSE, warning=FALSE}
 library(TwoSampleMR)
 library(ieugwasr)
 library(dplyr)
 library(tidyr)
+library(purrr)
 library(ggplot2)
 library(knitr)
 
 set.seed(42)
 WINDOW_KB <- 500
 
-# ── Gene windows (GRCh37/hg19) ──────────────────────────────────────────────
+# Minimum F for an instrument to carry a primary estimate. Below this the Wald
+# ratio denominator is noise and the point estimate is not interpretable.
+MIN_F <- 10
+
+# Clump locally when a 1000G PLINK panel is available (no API round-trip, and
+# it keeps working when the OpenGWAS token lapses); otherwise fall back to the
+# API. Passing bfile = NA is NOT a fallback — ld_clump errors on it.
+cc_ld_panel <- local({
+  cand <- c(getOption("cc.ld_panel", NA_character_),
+            Sys.getenv("CC_LD_PANEL", unset = NA_character_),
+            "raw_data/reference/EUR",
+            "~/Desktop/Nicotine Drug Target MR/data/cache/EUR")
+  hit <- NA_character_
+  for (p in cand) {
+    if (is.na(p) || !nzchar(p)) next
+    pp <- path.expand(p)
+    if (all(file.exists(paste0(pp, c(".bed", ".bim", ".fam"))))) { hit <- pp; break }
+  }
+  hit
+})
+
+clump_local_or_api <- function(df) {
+  if (!is.na(cc_ld_panel)) {
+    ieugwasr::ld_clump(df, plink_bin = genetics.binaRies::get_plink_binary(),
+                       bfile = cc_ld_panel)
+  } else {
+    ieugwasr::ld_clump(df, pop = "EUR")
+  }
+}
+
+message(if (is.na(cc_ld_panel)) "Clumping via OpenGWAS API"
+        else paste("Clumping with local panel:", cc_ld_panel))
+
+# ── Gene windows (GRCh37/hg19), from Ensembl GRCh37 2026-11-14 ──────────────
+# Verified against https://grch37.rest.ensembl.org — see the check chunk below.
+# Do not hand-edit: regenerate from the API.
 gene_windows <- tribble(
-  ~gene,   ~ensg,               ~chr, ~gene_start,  ~gene_end,
-  "FDPS",  "ENSG00000160752",      1,   155293520,   155317327,
-  "GGPS1", "ENSG00000152904",      1,   235680500,   235702834,
-  "PDSS1", "ENSG00000148154",     10,    26546855,    26666990,
-  "PDSS2", "ENSG00000164494",      6,   107521143,   107601893,
-  "COQ2",  "ENSG00000173541",      4,    84137350,    84178264,
+  ~gene,      ~ensg,              ~chr, ~gene_start,  ~gene_end,   ~branch,
+  "FDPS",     "ENSG00000160752",   1,    155278539,   155290457,  "isoprenoid synthase",
+  "GGPS1",    "ENSG00000152904",   1,    235490665,   235507847,  "isoprenoid synthase",
+  "PGGT1B",   "ENSG00000164219",   5,    114546527,   114598569,  "prenyltransferase (GGTase-I)",
+  "RABGGTA",  "ENSG00000100949",  14,     24734744,    24740945,  "prenyltransferase (GGTase-II)",
+  "RABGGTB",  "ENSG00000137955",   1,     76251879,    76260764,  "prenyltransferase (GGTase-II)",
+  "FNTB",     "ENSG00000257365",  14,     65381203,    65529368,  "prenyltransferase (FTase)",
+  "FNTA",     "ENSG00000168522",   8,     42889337,    42940931,  "prenyltransferase (shared α)",
+  "PDSS1",    "ENSG00000148459",  10,     26986588,    27035727,  "CoQ10 (negative control)",
+  "PDSS2",    "ENSG00000164494",   6,    107473761,   107780768,  "CoQ10 (negative control)",
+  "COQ2",     "ENSG00000173085",   4,     84182689,    84206067,  "CoQ10 (negative control)"
 ) |>
   mutate(
     region_start = pmax(0, gene_start - WINDOW_KB * 1000),
     region_end   = gene_end + WINDOW_KB * 1000,
-    region_str   = paste0(chr, ":", region_start, "-", region_end)
+    region_str   = paste0(chr, ":", region_start, "-", region_end),
+    eqtl_id      = paste0("eqtl-a-", ensg)
   )
 
-kable(gene_windows |> select(gene, ensg, chr, region_start, region_end),
-      caption = "Gene windows (GRCh37, ±500 kb)")
-
-# ── Exposure / outcome IDs ───────────────────────────────────────────────────
-LDLC_ID    <- "ieu-b-110"          # UKB Neale Lab LDL-C, n ≈ 440k
-BMD_ID     <- "ebi-a-GCST006979"   # Morris 2019 heel eBMD, n = 426,824
-
-# eQTLGen whole blood ENSG IDs (eqtl-a-<ENSG without version>)
-eqtl_ids <- gene_windows |>
-  mutate(eqtl_id = paste0("eqtl-a-", ensg)) |>
-  select(gene, eqtl_id)
-
-kable(eqtl_ids, caption = "OpenGWAS eQTL IDs (eQTLGen whole blood)")
+kable(gene_windows |> select(gene, ensg, branch, chr, gene_start, gene_end),
+      caption = "Gene windows (Ensembl GRCh37, ±500 kb applied downstream)")
 ```
 
-## Part 1 — FDPS: LDL-C cis-instruments → Heel eBMD
+### Coordinate verification
+
+Hand-entered coordinates are how this file went wrong once already. This chunk
+re-queries Ensembl GRCh37 and **fails the render** on a mismatch. It is skipped
+silently when the API is unreachable, so an offline render still works.
+
+```{r verify-coordinates, message=FALSE, warning=FALSE}
+ensembl_lookup <- function(symbol) {
+  url <- paste0("https://grch37.rest.ensembl.org/lookup/symbol/homo_sapiens/",
+                symbol, "?content-type=application/json")
+  tryCatch({
+    j <- jsonlite::fromJSON(url)
+    tibble(gene = symbol, ensg_api = j$id, chr_api = as.character(j$seq_region_name),
+           start_api = as.integer(j$start), end_api = as.integer(j$end))
+  }, error = function(e) NULL)
+}
+
+coord_check <- map_dfr(gene_windows$gene, ensembl_lookup)
+
+if (nrow(coord_check) == nrow(gene_windows)) {
+  cmp <- gene_windows |>
+    select(gene, ensg, chr, gene_start, gene_end) |>
+    left_join(coord_check, by = "gene") |>
+    mutate(
+      ensg_ok  = ensg == ensg_api,
+      chr_ok   = as.character(chr) == chr_api,
+      start_ok = abs(gene_start - start_api) <= 1000,
+      end_ok   = abs(gene_end   - end_api)   <= 1000,
+      all_ok   = ensg_ok & chr_ok & start_ok & end_ok
+    )
+
+  kable(cmp |> select(gene, ensg_ok, chr_ok, start_ok, end_ok, all_ok),
+        caption = "Ensembl GRCh37 verification of the hardcoded gene table")
+
+  if (!all(cmp$all_ok)) {
+    print(cmp |> filter(!all_ok))
+    stop("Hardcoded gene coordinates disagree with Ensembl GRCh37. ",
+         "Update the gene_windows tribble from the API values above.")
+  }
+  cat("All", nrow(cmp), "gene records match Ensembl GRCh37.\n")
+} else {
+  cat("Ensembl GRCh37 unreachable (", nrow(coord_check), "of",
+      nrow(gene_windows), "resolved) — verification skipped this render.\n")
+}
+```
+
+```{r ids, message=FALSE, warning=FALSE}
+LDLC_ID <- "ieu-b-110"          # UKB Neale Lab LDL-C, n ≈ 440k
+BMD_ID  <- "ebi-a-GCST006979"   # Morris 2019 heel eBMD, n = 426,824
+
+kable(gene_windows |> select(gene, branch, eqtl_id),
+      caption = "OpenGWAS eQTL IDs (eQTLGen whole blood)")
+```
+
+## Part 1 — FDPS: LDL-C *cis*-instruments → Heel eBMD
 
 ```{r fdps-ldlc, message=FALSE, warning=FALSE}
 fdps_win <- gene_windows |> filter(gene == "FDPS")
 
 cat("Querying LDL-C associations in FDPS window:", fdps_win$region_str, "\n")
 fdps_raw <- tryCatch(
-  ieugwasr::associations(
-    variants  = fdps_win$region_str,
-    id        = LDLC_ID,
-    proxies   = 0
-  ),
+  ieugwasr::associations(variants = fdps_win$region_str, id = LDLC_ID, proxies = 0),
   error = function(e) { warning("FDPS LDL-C query failed: ", e$message); NULL }
 )
+
+fdps_res <- NULL
 
 if (!is.null(fdps_raw) && nrow(fdps_raw) > 0) {
   cat("Raw SNPs in FDPS window:", nrow(fdps_raw), "\n")
 
   fdps_sig <- fdps_raw |> filter(p <= 5e-8)
-  if (nrow(fdps_sig) == 0) fdps_sig <- fdps_raw |> filter(p <= 1e-5)
-  cat("Instruments (tiered 5e-8 / 1e-5):", nrow(fdps_sig), "\n")
+  tier <- "5e-8"
+  if (nrow(fdps_sig) == 0) { fdps_sig <- fdps_raw |> filter(p <= 1e-5); tier <- "1e-5" }
+  cat("Instruments at p <=", tier, ":", nrow(fdps_sig), "\n")
 
   if (nrow(fdps_sig) > 0) {
     fdps_clumped <- tryCatch(
-      ieugwasr::ld_clump(
-        dplyr::tibble(rsid = fdps_sig$rsid, pval = fdps_sig$p, id = fdps_sig$id),
-        plink_bin = genetics.binaRies::get_plink_binary(),
-        bfile     = genetics.binaRies::get_reference_data(population = "EUR")
+      clump_local_or_api(
+        dplyr::tibble(rsid = fdps_sig$rsid, pval = fdps_sig$p, id = fdps_sig$id)
       ),
       error = function(e) {
         warning("Clumping failed: ", e$message, " — using top SNP by p-value")
-        fdps_sig |> arrange(p) |> slice(1) |> mutate(rsid = rsid)
+        fdps_sig |> arrange(p) |> slice(1)
       }
     )
 
     fdps_exp <- fdps_sig |>
       filter(rsid %in% fdps_clumped$rsid) |>
       transmute(
-        SNP           = rsid,
-        beta.exposure = beta,
-        se.exposure   = se,
-        pval.exposure = p,
-        eaf.exposure  = eaf,
-        effect_allele.exposure = ea,
-        other_allele.exposure  = nea,
-        exposure      = "LDL-C",
-        id.exposure   = LDLC_ID,
-        gene          = "FDPS",
-        mr_keep.exposure = TRUE
+        SNP = rsid, beta.exposure = beta, se.exposure = se,
+        pval.exposure = p, eaf.exposure = eaf,
+        effect_allele.exposure = ea, other_allele.exposure = nea,
+        exposure = "LDL-C", id.exposure = LDLC_ID,
+        gene = "FDPS", mr_keep.exposure = TRUE
       )
 
     fdps_out <- extract_outcome_data(snps = fdps_exp$SNP, outcomes = BMD_ID)
-    fdps_dat <- harmonise_data(fdps_exp, fdps_out)
+    fdps_dat <- harmonise_data(fdps_exp, fdps_out) |> filter(mr_keep)
 
-    if (nrow(fdps_dat |> filter(mr_keep)) > 0) {
-      fdps_res <- mr(fdps_dat) |> mutate(gene = "FDPS", approach = "LDL-C cis-instruments")
-      kable(fdps_res |> select(gene, approach, method, nsnp, b, se, pval),
+    if (nrow(fdps_dat) > 0) {
+      f_stats <- (fdps_dat$beta.exposure / fdps_dat$se.exposure)^2
+      cat("Instrument F statistics:", paste(round(f_stats, 1), collapse = ", "), "\n")
+
+      fdps_res <- mr(fdps_dat) |>
+        mutate(gene = "FDPS", approach = "LDL-C cis-instruments",
+               mean_F = mean(f_stats), min_F = min(f_stats))
+
+      kable(fdps_res |> select(gene, approach, method, nsnp, b, se, pval, mean_F),
             caption = "FDPS LDL-C cis-instrument MR → Heel eBMD", digits = 4)
-    } else {
-      cat("No SNPs survived harmonisation for FDPS.\n")
-    }
-  } else {
-    cat("No genome-wide significant SNPs in FDPS window for LDL-C.\n")
-  }
-} else {
-  cat("No LDL-C associations returned for FDPS window.\n")
-}
+
+      if (min(f_stats) < MIN_F) {
+        cat("\n**WEAK INSTRUMENT WARNING**: min F =", round(min(f_stats), 1),
+            "< ", MIN_F, ". The ratio denominator is close to zero, so the ",
+            "point estimate is not interpretable and is excluded from the ",
+            "primary results below.\n")
+      }
+    } else cat("No SNPs survived harmonisation for FDPS.\n")
+  } else cat("No SNPs in FDPS window reach even p < 1e-5 for LDL-C.\n")
+} else cat("No LDL-C associations returned for FDPS window.\n")
 ```
 
-## Part 2 — eQTL instruments (all five genes → Heel eBMD)
-
-Using eQTLGen whole blood cis-eQTLs from OpenGWAS. Each gene gets a Wald ratio
-(if one instrument) or IVW (if multiple instruments survive clumping).
+## Part 2 — eQTL instruments (all genes → Heel eBMD)
 
 ```{r eqtl-mr, message=FALSE, warning=FALSE}
 run_eqtl_mr <- function(gene_name, eqtl_id, bmd_id, win_str) {
-  cat("\n── Processing", gene_name, "(", eqtl_id, ") ──\n")
+  cat("\n── ", gene_name, " (", eqtl_id, ") ──\n", sep = "")
 
-  # Pull eQTL exposure from OpenGWAS
   exp_raw <- tryCatch(
     ieugwasr::associations(variants = win_str, id = eqtl_id, proxies = 0),
     error = function(e) { warning(gene_name, " eQTL query failed: ", e$message); NULL }
   )
-
   if (is.null(exp_raw) || nrow(exp_raw) == 0) {
-    cat("  No eQTL data returned.\n")
-    return(NULL)
+    cat("  No eQTL data returned (gene may be absent from eQTLGen).\n"); return(NULL)
   }
 
   cat("  Raw eQTL SNPs:", nrow(exp_raw), "\n")
-  exp_sig <- exp_raw |> filter(p <= 5e-8)
-  if (nrow(exp_sig) == 0) exp_sig <- exp_raw |> filter(p <= 1e-5)
-  cat("  Instruments (tiered 5e-8 / 1e-5):", nrow(exp_sig), "\n")
+  exp_sig <- exp_raw |> filter(p <= 5e-8); tier <- "5e-8"
+  if (nrow(exp_sig) == 0) { exp_sig <- exp_raw |> filter(p <= 1e-5); tier <- "1e-5" }
+  cat("  Instruments at p <=", tier, ":", nrow(exp_sig), "\n")
+  if (nrow(exp_sig) == 0) { cat("  No instruments.\n"); return(NULL) }
 
-  if (nrow(exp_sig) == 0) {
-    cat("  No instruments even at p<1e-5.\n")
-    return(NULL)
-  }
-
-  # Clump if multiple instruments
   if (nrow(exp_sig) > 1) {
     exp_sig <- tryCatch(
-      ieugwasr::ld_clump(
-        dplyr::tibble(rsid = exp_sig$rsid, pval = exp_sig$p, id = exp_sig$id),
-        plink_bin = genetics.binaRies::get_plink_binary(),
-        bfile     = genetics.binaRies::get_reference_data(population = "EUR")
-      ) |>
-        inner_join(exp_raw, by = c("rsid", "id")),
+      clump_local_or_api(
+        dplyr::tibble(rsid = exp_sig$rsid, pval = exp_sig$p, id = exp_sig$id)
+      ) |> inner_join(exp_raw, by = c("rsid", "id")),
       error = function(e) {
         warning("  Clumping failed — using top SNP"); exp_sig |> arrange(p) |> slice(1)
-      }
-    )
+      })
   }
 
-  # Format as TwoSampleMR exposure
   exp_df <- exp_sig |>
-    transmute(
-      SNP                        = rsid,
-      beta.exposure              = beta,
-      se.exposure                = se,
-      pval.exposure              = p,
-      eaf.exposure               = eaf,
-      effect_allele.exposure     = ea,
-      other_allele.exposure      = nea,
-      exposure                   = paste0(gene_name, " expression"),
-      id.exposure                = eqtl_id,
-      gene                       = gene_name,
-      mr_keep.exposure           = TRUE
-    )
+    transmute(SNP = rsid, beta.exposure = beta, se.exposure = se,
+              pval.exposure = p, eaf.exposure = eaf,
+              effect_allele.exposure = ea, other_allele.exposure = nea,
+              exposure = paste0(gene_name, " expression"), id.exposure = eqtl_id,
+              gene = gene_name, mr_keep.exposure = TRUE)
 
-  out_df <- tryCatch(
-    extract_outcome_data(snps = exp_df$SNP, outcomes = bmd_id),
-    error = function(e) { warning("  Outcome extraction failed: ", e$message); NULL }
-  )
+  out_df <- tryCatch(extract_outcome_data(snps = exp_df$SNP, outcomes = bmd_id),
+                     error = function(e) { warning("  Outcome fetch failed: ", e$message); NULL })
   if (is.null(out_df) || nrow(out_df) == 0) { cat("  No outcome data.\n"); return(NULL) }
 
-  harm_df <- harmonise_data(exp_df, out_df)
-  kept    <- harm_df |> filter(mr_keep)
+  kept <- harmonise_data(exp_df, out_df) |> filter(mr_keep)
   cat("  Instruments after harmonisation:", nrow(kept), "\n")
   if (nrow(kept) == 0) return(NULL)
 
-  mean_F <- mean((kept$beta.exposure / kept$se.exposure)^2, na.rm = TRUE)
-  cat("  n instruments:", nrow(kept), " | mean F:", round(mean_F, 1), "\n")
+  f_stats <- (kept$beta.exposure / kept$se.exposure)^2
+  cat("  mean F:", round(mean(f_stats), 1), " min F:", round(min(f_stats), 1), "\n")
 
-  mr(harm_df) |>
-    mutate(gene = gene_name, approach = "eQTL (eQTLGen blood)", F_stat = mean_F)
+  mr(harmonise_data(exp_df, out_df)) |>
+    mutate(gene = gene_name, approach = "eQTL (eQTLGen blood)",
+           mean_F = mean(f_stats), min_F = min(f_stats))
 }
 
-# Run for all five genes
-eqtl_results <- purrr::map2_dfr(
-  gene_windows$gene,
-  eqtl_ids$eqtl_id,
-  ~ run_eqtl_mr(.x, .y, BMD_ID,
-                gene_windows |> filter(gene == .x) |> pull(region_str))
+eqtl_results <- pmap_dfr(
+  list(gene_windows$gene, gene_windows$eqtl_id, gene_windows$region_str),
+  ~ run_eqtl_mr(..1, ..2, BMD_ID, ..3)
 )
 
-if (nrow(eqtl_results) > 0) {
+if (!is.null(eqtl_results) && nrow(eqtl_results) > 0) {
   kable(
     eqtl_results |>
       filter(method %in% c("Wald ratio", "Inverse variance weighted")) |>
-      select(gene, approach, method, nsnp, b, se, pval) |>
-      arrange(gene),
-    caption = "eQTL MR → Heel eBMD (all genes)",
-    digits  = 4
-  )
+      left_join(gene_windows |> select(gene, branch), by = "gene") |>
+      select(gene, branch, method, nsnp, b, se, pval, mean_F, min_F) |>
+      arrange(branch, gene),
+    caption = "eQTL MR → Heel eBMD (all genes)", digits = 4)
+} else {
+  cat("No eQTL results returned — check the OpenGWAS token.\n")
 }
 ```
 
 ## Part 3 — Combined results and figure
 
 ```{r combine-results, message=FALSE, warning=FALSE}
-# Collect all results
-all_results <- bind_rows(
-  if (exists("fdps_res")) fdps_res |> mutate(gene = "FDPS", approach = "LDL-C cis"),
-  if (exists("eqtl_results") && nrow(eqtl_results) > 0) eqtl_results
-) |>
+all_results <- bind_rows(fdps_res, eqtl_results) |>
   filter(method %in% c("Wald ratio", "Inverse variance weighted")) |>
+  left_join(gene_windows |> select(gene, branch), by = "gene") |>
   mutate(
     ci_lo = b - 1.96 * se,
     ci_hi = b + 1.96 * se,
-    sig   = pval < 0.05,
-    gene  = factor(gene, levels = c("COQ2", "PDSS2", "PDSS1", "GGPS1", "FDPS")),
-    group = case_when(
-      gene %in% c("FDPS", "GGPS1") ~ "Hypothesis (mevalonate → prenylation → osteoclast)",
-      TRUE                          ~ "Negative control (mevalonate → CoQ10)"
-    )
-  )
+    weak  = !is.na(min_F) & min_F < MIN_F,
+    sig   = pval < 0.05 & !weak,
+    branch = factor(branch, levels = c(
+      "isoprenoid synthase", "prenyltransferase (GGTase-I)",
+      "prenyltransferase (GGTase-II)", "prenyltransferase (FTase)",
+      "prenyltransferase (shared α)", "CoQ10 (negative control)"))
+  ) |>
+  arrange(branch, gene) |>
+  mutate(gene_f = factor(gene, levels = rev(unique(gene))))
 
 if (nrow(all_results) > 0) {
-  col_pos <- "#006600"
-  col_neg <- "#777777"
-
-  p <- ggplot(all_results, aes(x = b, xmin = ci_lo, xmax = ci_hi, y = gene,
-                                color = sig, shape = sig, size = sig)) +
+  p <- ggplot(all_results,
+              aes(x = b, xmin = ci_lo, xmax = ci_hi, y = gene_f,
+                  colour = sig, shape = weak)) +
     geom_vline(xintercept = 0, linetype = "dashed", linewidth = 0.5) +
-    geom_errorbarh(height = 0.2, linewidth = 0.9, aes(size = NULL)) +
-    geom_point() +
-    geom_text(aes(label = sprintf("β=%+.3f  p=%.3f", b, pval)),
-              hjust = -0.1, size = 3, color = "black") +
-    facet_wrap(~approach, scales = "free_x", ncol = 1) +
-    scale_color_manual(values = c(`TRUE` = col_pos, `FALSE` = col_neg), guide = "none") +
-    scale_shape_manual(values = c(`TRUE` = 18, `FALSE` = 15), guide = "none") +
-    scale_size_manual(values  = c(`TRUE` = 4.5, `FALSE` = 3.0), guide = "none") +
-    geom_rect(data = all_results |> distinct(gene, group) |> filter(group != "Negative control (mevalonate → CoQ10)"),
-              aes(xmin = -Inf, xmax = Inf, ymin = as.numeric(gene) - 0.45,
-                  ymax = as.numeric(gene) + 0.45),
-              inherit.aes = FALSE, fill = col_pos, alpha = 0.05) +
+    geom_errorbarh(height = 0.2, linewidth = 0.9) +
+    geom_point(size = 3) +
+    geom_text(aes(label = sprintf("β=%+.3f  p=%.3g%s", b, pval,
+                                  ifelse(weak, "  (weak IV)", ""))),
+              hjust = -0.08, size = 2.9, colour = "black") +
+    facet_grid(branch ~ approach, scales = "free_y", space = "free_y",
+               labeller = label_wrap_gen(22)) +
+    scale_colour_manual(values = c(`TRUE` = "#00274c", `FALSE` = "#888888"),
+                        guide = "none") +
+    scale_shape_manual(values = c(`TRUE` = 4, `FALSE` = 18), guide = "none") +
+    scale_x_continuous(expand = expansion(mult = c(0.08, 0.45))) +
     labs(
-      title    = "Mevalonate Pathway Genes → Heel eBMD (Morris 2019, n = 426,824)",
-      subtitle = "FDPS and GGPS1: hypothesis genes; PDSS1/PDSS2/COQ2: negative controls",
-      x = "Effect on heel eBMD (SD per instrument unit)",
-      y = NULL,
-      caption = "eQTL instruments from eQTLGen whole blood (OpenGWAS). FDPS also tested with LDL-C cis-instruments."
+      title    = "Mevalonate and prenyltransferase genes → heel eBMD (Morris 2019, n = 426,824)",
+      subtitle = paste("Prenyltransferase loci (PGGT1B, RABGGTA/B) test prenylation",
+                       "loss without the isoprenoid-flux confound"),
+      x = "Effect on heel eBMD (SD per instrument unit)", y = NULL,
+      caption = paste0("eQTL instruments: eQTLGen whole blood. ",
+                       "× = weak instrument (min F < ", MIN_F, "), estimate not interpretable.")
     ) +
-    theme_classic(base_size = 12) +
-    theme(
-      plot.title    = element_text(face = "bold"),
-      strip.background = element_rect(fill = "#00274C"),
-      strip.text    = element_text(color = "white", face = "bold"),
-      panel.grid.major.x = element_line(color = "gray92")
-    )
+    theme_classic(base_size = 11) +
+    theme(plot.title = element_text(face = "bold", size = 12),
+          strip.background = element_rect(fill = "#00274C"),
+          strip.text = element_text(colour = "white", face = "bold", size = 8),
+          panel.grid.major.x = element_line(colour = "gray92"))
 
   print(p)
-
-  ggsave("figures/mevalonate-pathway-bmd-1.png", p, width = 11, height = 6,
+  ggsave("figures/mevalonate-pathway-bmd-1.png", p, width = 12, height = 8,
          dpi = 150, bg = "white")
 }
 ```
@@ -315,40 +454,98 @@ if (nrow(all_results) > 0) {
 
 ```{r save, message=FALSE, warning=FALSE}
 if (nrow(all_results) > 0) {
+  # Ten loci are tested here, so an uncorrected p < 0.05 is not a finding.
+  # Correct across the eQTL arm (the only arm with a gene-wise family).
+  all_results <- all_results |>
+    group_by(approach) |>
+    mutate(p_bonferroni = pmin(1, pval * n()),
+           p_fdr        = p.adjust(pval, method = "BH")) |>
+    ungroup() |>
+    mutate(
+      # A single instrument admits no pleiotropy test (no Q, no Egger intercept,
+      # no leave-one-out), so a "significant" Wald ratio is not a finding on its
+      # own however large its F. Flag rather than silently promote it.
+      single_iv = nsnp == 1,
+      sig_adj   = p_fdr < 0.05 & !weak & !single_iv
+    )
+
   all_results |>
-    select(gene, approach, method, nsnp, b, se, ci_lo, ci_hi, pval, sig) |>
+    select(gene, branch, approach, method, nsnp, b, se, ci_lo, ci_hi, pval,
+           p_bonferroni, p_fdr, mean_F, min_F, weak, single_iv, sig, sig_adj) |>
     write.csv("MR Results - Mevalonate Pathway BMD.csv", row.names = FALSE)
   cat("Saved: MR Results - Mevalonate Pathway BMD.csv\n")
-}
 
-kable(
-  all_results |>
-    filter(method %in% c("Wald ratio", "Inverse variance weighted")) |>
-    transmute(
-      Gene      = gene,
-      Approach  = approach,
-      n_SNPs    = nsnp,
-      Beta      = round(b, 4),
-      SE        = round(se, 4),
-      `95% CI`  = paste0("(", round(ci_lo, 3), ", ", round(ci_hi, 3), ")"),
-      P         = formatC(pval, digits = 3, format = "g"),
-      Sig       = ifelse(sig, "✓", "")
-    ) |> arrange(Gene),
-  caption = "Summary: Mevalonate pathway gene expression → Heel eBMD"
-)
+  kable(
+    all_results |>
+      transmute(Gene = gene, Branch = branch, Approach = approach,
+                n_SNPs = nsnp, Beta = round(b, 4), SE = round(se, 4),
+                `95% CI` = paste0("(", round(ci_lo, 3), ", ", round(ci_hi, 3), ")"),
+                P = formatC(pval, digits = 3, format = "g"),
+                `P (FDR)` = formatC(p_fdr, digits = 3, format = "g"),
+                `min F` = round(min_F, 1),
+                Flag = case_when(
+                  weak                 ~ "weak IV",
+                  sig_adj              ~ "✓",
+                  single_iv & p_fdr < 0.05 ~ "single IV — not testable",
+                  TRUE                 ~ "")),
+    caption = "Summary: mevalonate / prenyltransferase loci → heel eBMD")
+}
 ```
 
 ## Interpretation
 
-**Expected pattern** (consistent with GGPP → osteoclast prenylation hypothesis):
+**What each result would mean:**
 
-| Gene | Prediction | Rationale |
-|------|-----------|-----------|
-| FDPS | ↓ expression → ↑ BMD (negative β) | depletes GGPP; mimics N-bisphosphonate |
-| GGPS1 | ↓ expression → ↑ BMD (negative β) | directly depletes GGPP for GTPase prenylation |
-| PDSS1 | null | CoQ10 branch; no osteoclast prenylation mechanism |
-| PDSS2 | null | CoQ10 branch; no osteoclast prenylation mechanism |
-| COQ2 | null | CoQ10 branch; no osteoclast prenylation mechanism |
+| Gene | Branch | Prediction under the prenylation model | Notes |
+|------|--------|----------------------------------------|-------|
+| FDPS | isoprenoid synthase | ↓ expression → ↑ BMD | N-BP target, but flux-confounded: also raises IPP |
+| GGPS1 | isoprenoid synthase | ↓ expression → ↑ BMD | Depletes GGPP, but raises upstream FPP — same confound |
+| **PGGT1B** | **GGTase-I** | **↓ expression → ↑ BMD** | **Decisive: no flux change, no IPP change** |
+| RABGGTA/B | GGTase-II | ↓ expression → ↑ BMD | Decisive for the Rab branch rather than Rho/Rac |
+| FNTB | FTase | null or opposite | FPP/Ras branch; a signal here argues against GG specificity |
+| FNTA | shared α | ambiguous | Serves both FTase and GGTase-I |
+| PDSS1/PDSS2/COQ2 | CoQ10 | null | Non-prenylation branch |
 
-A positive result at FDPS and/or GGPS1 with nulls at PDSS1/PDSS2/COQ2 would constitute
-strong specificity evidence for the geranylgeranylation arm of the mevalonate pathway.
+**The informative contrast** is PGGT1B (and/or RABGGTA/B) against PDSS1/PDSS2/COQ2.
+A prenyltransferase signal with CoQ10 nulls supports the prenylation model and —
+importantly — does so without the isoprenoid-flux confound that makes FDPS and
+GGPS1 uninformative about the IPP-toxicity alternative.
+
+**Expect limited power.** eQTLGen whole-blood *cis*-eQTLs for these genes yield
+few instruments, and whole blood is not bone. A null here is weak evidence of
+absence; the F statistics and instrument counts in the tables above should be
+read before any null is interpreted. A GTEx multi-tissue extension (and, where
+available, pQTL instruments) is the natural follow-up.
+
+### Observed results (first run on corrected coordinates, 2026-11-14)
+
+The result does **not** currently support the prenylation hypothesis, and one
+signal runs against it. Read before committing Aim 2/3 to a branch:
+
+- **PGGT1B is null** (β = +0.007, p = 0.53, 2 SNPs, min F = 33). The decisive
+  prenylation-specific locus gives no signal in blood eQTL.
+- **GGPS1 is null** (β = +0.002, p = 0.74, 3 SNPs) — so the proposed osteoclast
+  *Ggps1* knockout has no human genetic pre-validation either.
+- **RABGGTA is significant but in the opposite direction** (β = +0.039,
+  p = 5.3 × 10⁻⁴, 1 SNP, F = 179; survives Bonferroni across the 10 loci).
+  Higher Rab-GGTase expression associates with *higher* eBMD; the prenylation
+  model predicts the reverse, since more prenylation should mean more osteoclast
+  activity and less bone. RABGGTB, the other subunit, is null.
+- **FNTB, FNTA null**; all three CoQ10 negative controls null, as predicted —
+  so the panel is at least behaving sensibly on the controls.
+- **FDPS LDL-C *cis* (β = −0.999, p = 1.4 × 10⁻⁷) should not be used.** It rests
+  on a single instrument, so pleiotropy cannot be tested, and an effect of one
+  full SD of eBMD per SD of LDL-C is not biologically plausible — the exposure
+  coefficient in the denominator is small and the ratio is inflated. The FDPS
+  eQTL estimate (β = −0.020, p = 0.17) is the interpretable one, and it is null.
+
+**How much weight this carries.** Not much on its own, in either direction.
+These are whole-blood expression instruments, one to five SNPs per gene,
+assayed against a heel ultrasound phenotype; expression level is a poor proxy
+for pharmacological inhibition of an enzyme's activity, and osteoclasts are not
+whole blood. The nulls are genuinely uninformative about bone. The RABGGTA
+result is more interesting than the nulls and argues, weakly, that if a
+prenyltransferase matters here it is the **Rab** branch rather than Rho/Rac —
+consistent with the N-BP literature implicating Rab prenylation and ruffled-border
+trafficking. Worth following up with GTEx multi-tissue and pQTL instruments
+before it is cited either way.

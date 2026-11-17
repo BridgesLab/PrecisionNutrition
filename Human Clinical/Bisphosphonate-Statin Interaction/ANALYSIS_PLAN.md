@@ -1,6 +1,6 @@
 # Does statin co-treatment modify bisphosphonate efficacy on fracture?
 
-**Analysis plan — MGI / Michigan Medicine DataDirect**
+**Analysis plan — Michigan Medicine DataDirect (Primary Care)**
 Status: planned, no data pulled yet. Written 2026-11-14.
 
 This is a standalone brief. It assumes no prior context beyond the files it
@@ -90,8 +90,11 @@ A **new DataDirect pull is required**. The existing `combined_data/` cohort was
 defined as "≥1 LDL-C measurement since 2000", which selects on lipid testing and
 would bias statin ascertainment badly for this question.
 
-**Base cohort for the new pull:** all patients with ≥1 medication order for a
-nitrogen bisphosphonate **or** denosumab, any date.
+**Base cohort for the new pull:** all Michigan Medicine patients with UM primary
+care and ≥1 medication order for a nitrogen bisphosphonate **or** denosumab, any
+date. Not restricted to MGI (decided 2026-11-14). The primary-care filter is kept
+for more complete capture of fractures and prescriptions. The full request,
+including what changed from the 2026-03 pull, is in `DATA_PULL_SPEC.md`.
 
 Expected size: Michigan Medicine primary care is ~352,177 patients
 (see `../Calcium-Cholesterol MACE/README.md`); N-BP users should be a few percent,

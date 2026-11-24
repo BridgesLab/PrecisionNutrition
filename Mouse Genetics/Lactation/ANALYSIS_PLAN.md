@@ -277,9 +277,15 @@ reports readiness.
   - Flags: 33B has near-zero DHA (missed peak?); 26B has AA = 0 with high 22:0
     (mis-assigned peak?). Five 2017 samples (`Ctrl 1–4`, `Met 1`) have no dam
     ID; Ctrl 1 and 2 have HFD-like DHA (0.24, 0.32).
-  - **Needed:** a key from dam IDs (`nnnB`) to libraries (`1422-HS-n`); GEO has
-    no dam IDs, and the numbers do not correspond. Until then HFD can run only
-    as group contrasts.
+  - **Key:** `metadata/HFD_id_key.csv`, from the lab's "Mammary gland Seq and
+    adiposity table" (library → dam). Every dam with milk data matches its
+    library's group.
+  - **Paired:** 11 dams: NCD 4, NCD + Met 2 (one is 33B, flagged), HFD 1,
+    HFD + Met 4. The sequenced dams 194B, 200B, 193B (HFD) and 191B, 235B
+    (NCD + Met) have no milk GC-MS. **Needed:** milk from those 5 dams, if it
+    exists, to bring HFD control to 4 paired.
+  - The same table has body weight, gonadal WAT and mammary gland weight for 8
+    of the sequenced dams; this is probably the "body fat" study.
 - **Body fat:** confirm whether this is the GSE176118 mice, with maternal body
   fat as a covariate.
 - **IMAGE-GDM:** GEO accession for the milk-cell RNA; lipid, plasma and

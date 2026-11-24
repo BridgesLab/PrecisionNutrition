@@ -15,6 +15,9 @@ See [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) for the design.
 | `clean_hfd_lipids.qmd` | Turns the HFD × metformin GC-MS workbook (`data/HFD+Met GCMS.xlsx`) into one row per dam (`data/HFD/lipids.csv`) |
 | `explore_dha_associations.qmd` | Interim mouse analysis: candidate genes, group contrasts, transcriptome screens, cross-model concordance, FATP4 and OXTR lipid-class figures |
 | `export_oxtr_annotations.qmd` | One-off: exports per-nucleus animal and cell-type labels from the OXTR Seurat object, which GEO lacks |
+| `yap_taz_mechano.qmd` | Side question: YAP/TAZ, Hippo, mechanosensing and ECM genes in the OXTR snRNA (per-animal pseudobulk by compartment; needs the Seurat object). Outputs to `output/mechano/` |
+| `hfd_yap_taz_mechano.qmd` | Same gene sets, HFD vs NCD in GSE176118 (DESeq2 + limma `camera`, with a composition check) |
+| `hfd_usda_replication.qmd` | Replication in the USDA L11 HFD vs LFD dataset (Cheng, Li & Hernandez; Zenodo FPKM, 3 vs 3, with and without stroma-rich sample 1413); run after `hfd_yap_taz_mechano.qmd` |
 | `metadata/` | Tracked sample keys and annotations (GEO accession → mouse ID; OXTR nucleus labels) |
 | `data/studies_manifest.csv` | One row per study: species, sample type, lipid method, file paths |
 | `data/templates/` | Column layout for lipid tables and RNA–lipid ID keys |

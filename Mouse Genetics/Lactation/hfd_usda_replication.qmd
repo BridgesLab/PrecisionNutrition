@@ -1,0 +1,136 @@
+---
+title: "Replication: HFD and YAP/TAZ / mechanotransduction genes in the USDA L11 dataset"
+author: "Dave Bridges"
+format:
+  html:
+    toc: true
+    df-print: paged
+execute:
+  warning: false
+  message: false
+---
+
+## Data
+
+Cheng, Li & Hernandez (Physiol Genomics 2018; PLoS ONE 2021). C57BL/6J dams
+were fed 10% fat (LFD) or 60% fat (HFD) from weaning, and glands were taken at
+lactation day 11. Raw reads are in SRA (PRJNA450947). The only processed data
+are per-sample Cufflinks FPKM files on Zenodo
+([10.5281/zenodo.4025240](https://doi.org/10.5281/zenodo.4025240)). There are
+no counts, so this uses log2 FPKM with limma rather than DESeq2.
+
+- Inguinal glands (primary): 1254, 1318, 1523 = LFD; 1297, 1347, 1413 = HFD.
+- Thoracic glands (files 1–7) can't be matched to dam or diet from the
+  deposit, so they are not used.
+
+**Known problems with these files:**
+- *Csn2* is 0 in three samples and about 25,000 FPKM in the others.
+- *Wap* is 0 everywhere.
+
+Because of these milk-protein dropouts, raw FPKM isn't comparable across
+samples. This analysis renormalises with median-of-ratios size factors.
+Sample 1413 is stroma-rich (collagens 2–5×, *Lox* about 20×), so every result
+is shown with and without it.
+
+Zenodo sometimes returns 403 to scripted downloads. If that happens, download
+the six inguinal files by hand into `data/USDA_HFD/`.
+
+```{r setup}
+suppressPackageStartupMessages({
+  library(limma); library(dplyr); library(tidyr); library(tibble); library(readr); library(purrr)
+})
+data_dir <- "data/USDA_HFD"   # git-ignored
+dir.create(data_dir, recursive = TRUE, showWarnings = FALSE)
+
+samples <- tibble(id   = c("1254", "1318", "1523", "1297", "1347", "1413"),
+                  diet = factor(c("LFD", "LFD", "LFD", "HFD", "HFD", "HFD"),
+                                levels = c("LFD", "HFD"))) |>
+  mutate(file = ifelse(id == "1318", "genes_fpkm_1318.txt",
+                       paste0("gene_fpkm_", id, ".txt")))
+
+for (f in samples$file) {
+  dest <- file.path(data_dir, f)
+  if (!file.exists(dest) || file.size(dest) < 1e5)
+    download.file(paste0("https://zenodo.org/records/4025240/files/", f, "?download=1"),
+                  dest, quiet = TRUE)
+}
+
+fpkm <- samples |>
+  mutate(d = map(file, \(f) read_tsv(file.path(data_dir, f), show_col_types = FALSE))) |>
+  select(id, d) |> unnest(d) |>
+  group_by(id, tracking_id) |> summarise(FPKM = sum(FPKM), .groups = "drop") |>
+  pivot_wider(names_from = id, values_from = FPKM, values_fill = 0) |>
+  column_to_rownames("tracking_id") |> as.matrix()
+fpkm <- fpkm[, samples$id]
+```
+
+```{r gene-sets}
+# iGenomes NCBI37 symbols: Cyr61/Ctgf (Ccn1/Ccn2), Fam38a/b (Piezo1/2), Mkl1/2 (Mrtfa/b)
+gene_sets <- list(
+  Hippo_core = c("Yap1", "Wwtr1", "Tead1", "Tead2", "Tead3", "Tead4", "Lats1",
+                 "Lats2", "Stk3", "Stk4", "Sav1", "Mob1a", "Nf2"),
+  YAP_TAZ_targets = c("Cyr61", "Ctgf", "Ankrd1", "Amotl2", "Axl", "Cdc42ep3", "F3",
+                      "Fjx1", "Nt5e", "Ptpn14", "Nuak2", "Tgfb2", "Crim1", "Gadd45b",
+                      "Dusp1", "Tnfrsf12a", "Asap1", "Ahnak", "Lmo7", "Fstl1",
+                      "Ccdc80", "Arhgef17"),
+  Mechanosensing = c("Fam38a", "Fam38b", "Trpv4", "Itgb1", "Itga5", "Ptk2", "Vcl",
+                     "Tln1", "Zyx", "Rhoa", "Rock1", "Rock2", "Mkl1", "Mkl2", "Srf",
+                     "Lmna", "Cav1", "Actb"),
+  ECM_stiffness = c("Col1a1", "Col1a2", "Col3a1", "Fn1", "Lox", "Loxl2", "Tnc", "Sparc")
+)
+```
+
+```{r fit}
+fit_hfd <- function(keep) {
+  x  <- fpkm[, keep]
+  sd <- samples |> filter(id %in% keep)
+  # median-of-ratios size factors on genes > 0.5 FPKM in every sample
+  ok <- rowSums(x > 0.5) == ncol(x)
+  lg <- log(x[ok, ])
+  sf <- exp(apply(lg - rowMeans(lg), 2, median))
+  xn <- sweep(x, 2, sf, "/")
+  xn <- xn[rowMeans(xn) >= 1, ]
+  y  <- log2(xn + 1)
+  design <- model.matrix(~ diet, sd)
+  fit <- eBayes(lmFit(y, design), trend = TRUE)
+  list(
+    genes  = topTable(fit, coef = "dietHFD", number = Inf) |> rownames_to_column("gene"),
+    camera = camera(y, ids2indices(gene_sets, rownames(y)), design,
+                    contrast = "dietHFD") |> rownames_to_column("gene_set"),
+    sf = sf
+  )
+}
+
+all6  <- fit_hfd(samples$id)
+drop1 <- fit_hfd(setdiff(samples$id, "1413"))
+
+all6$camera
+drop1$camera
+```
+
+```{r per-gene}
+gs <- stack(gene_sets) |> rename(gene = values, gene_set = ind)
+usda_genes <- gs |>
+  left_join(all6$genes  |> select(gene, lfc_all6 = logFC, p_all6 = P.Value), by = "gene") |>
+  left_join(drop1$genes |> select(gene, lfc_drop1413 = logFC, p_drop1413 = P.Value), by = "gene")
+
+# Compare with GSE176118 (run hfd_yap_taz_mechano.qmd first)
+alias <- c(Cyr61 = "Ccn1", Ctgf = "Ccn2", Fam38a = "Piezo1", Fam38b = "Piezo2",
+           Mkl1 = "Mrtfa", Mkl2 = "Mrtfb")
+gse <- read_csv("output/mechano/hfd_yap_taz_mechano_gene_stats.csv", show_col_types = FALSE) |>
+  select(gene, lfc_gse176118 = log2FoldChange, p_gse176118 = pvalue)
+comparison <- usda_genes |>
+  mutate(gene_new = coalesce(alias[gene], gene)) |>
+  left_join(gse, by = c(gene_new = "gene")) |>
+  arrange(gene_set, p_gse176118)
+comparison
+write_csv(comparison, "output/mechano/hfd_usda_vs_gse176118.csv")
+
+# Direction agreement between studies
+comparison |>
+  filter(!is.na(lfc_all6), !is.na(lfc_gse176118)) |>
+  summarise(n = n(),
+            agree_all6     = mean(sign(lfc_all6) == sign(lfc_gse176118)),
+            agree_drop1413 = mean(sign(lfc_drop1413) == sign(lfc_gse176118)),
+            r_all6 = cor(lfc_all6, lfc_gse176118, method = "spearman"))
+```

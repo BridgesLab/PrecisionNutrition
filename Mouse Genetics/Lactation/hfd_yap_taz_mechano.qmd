@@ -1,0 +1,172 @@
+---
+title: "HFD and YAP/TAZ / mechanotransduction genes — bulk mammary gland (GSE176118)"
+author: "Dave Bridges"
+format:
+  html:
+    toc: true
+    df-print: paged
+    fig-width: 9
+    fig-height: 6
+execute:
+  warning: false
+  message: false
+---
+
+## Design
+
+GSE176118: lactating mammary gland at PND16, from dams on normal chow (NCD) or
+60% HFD during lactation, each with or without metformin. 2 × 2, n = 4 per
+group, 16 libraries.
+
+- **Primary contrast:** HFD vs NCD, as the diet main effect in
+  `~ treatment + diet` (DESeq2, median-of-ratios normalisation). Bulk mammary
+  libraries are about 60% milk-protein transcripts, so total-count CPM
+  should not be used here.
+- **Check:** a diet × metformin interaction model, to confirm that pooling
+  across the treatment arms is reasonable.
+- **Gene sets:** the same four sets as `yap_taz_mechano.qmd`, tested with limma
+  `camera` on VST values. `camera` allows for inter-gene correlation, so it is
+  the conservative choice.
+- **Composition:** bulk shifts can reflect changes in cell mix rather than
+  regulation, so compartment marker genes are checked first.
+
+```{r setup}
+suppressPackageStartupMessages({
+  library(DESeq2)
+  library(limma)
+  library(dplyr)
+  library(tidyr)
+  library(tibble)
+  library(readr)
+  library(ggplot2)
+})
+
+lact_dir <- "."
+out_dir  <- "output/mechano"
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+diet_cols <- c(NCD = "#4C72B0", HFD = "#C44E52")
+
+counts <- read_csv(file.path(lact_dir, "data/HFD/rna_counts.csv"),
+                   show_col_types = FALSE) |>
+  column_to_rownames("gene") |>
+  as.matrix() |>
+  round()
+
+samples <- read_csv(file.path(lact_dir, "metadata/HFD_samples.csv"),
+                    show_col_types = FALSE) |>
+  mutate(diet      = factor(diet, levels = c("NCD", "HFD")),
+         treatment = factor(treatment, levels = c("Control", "Metformin"))) |>
+  column_to_rownames("gsm")
+samples <- samples[colnames(counts), ]
+stopifnot(identical(rownames(samples), colnames(counts)))
+count(samples, diet, treatment)
+```
+
+## Gene sets
+
+```{r gene-sets}
+gene_sets <- list(
+  Hippo_core = c("Yap1", "Wwtr1", "Tead1", "Tead2", "Tead3", "Tead4",
+                 "Lats1", "Lats2", "Stk3", "Stk4", "Sav1", "Mob1a", "Nf2"),
+  YAP_TAZ_targets = c("Ccn1", "Ccn2", "Ankrd1", "Amotl2", "Axl", "Cdc42ep3",
+                      "F3", "Fjx1", "Nt5e", "Ptpn14", "Nuak2", "Tgfb2",
+                      "Crim1", "Gadd45b", "Dusp1", "Tnfrsf12a", "Asap1",
+                      "Ahnak", "Lmo7", "Fstl1", "Ccdc80", "Arhgef17"),
+  Mechanosensing = c("Piezo1", "Piezo2", "Trpv4", "Itgb1", "Itga5", "Ptk2",
+                     "Vcl", "Tln1", "Zyx", "Rhoa", "Rock1", "Rock2",
+                     "Mrtfa", "Mrtfb", "Srf", "Lmna", "Cav1", "Actb"),
+  ECM_stiffness = c("Col1a1", "Col1a2", "Col3a1", "Fn1", "Lox", "Loxl2",
+                    "Tnc", "Sparc")
+)
+# Compartment markers, to check composition
+markers <- list(
+  Luminal_milk  = c("Wap", "Csn2", "Btn1a1"),
+  Myoepithelial = c("Acta2", "Krt14", "Oxtr"),
+  Adipocyte     = c("Adipoq", "Lep", "Plin1"),
+  Endothelial   = c("Pecam1", "Cdh5", "Gpihbp1"),
+  Fibroblast    = c("Pdgfra", "Dcn")
+)
+setdiff(unlist(c(gene_sets, markers)), rownames(counts))   # missing genes
+```
+
+## Fit
+
+```{r deseq}
+dds <- DESeqDataSetFromMatrix(counts, samples, design = ~ treatment + diet)
+dds <- dds[rowSums(counts(dds) >= 10) >= 4, ]          # expressed in >= 4 libraries
+dds <- DESeq(dds, quiet = TRUE)
+res_diet <- results(dds, name = "diet_HFD_vs_NCD") |>
+  as.data.frame() |> rownames_to_column("gene")
+
+# Interaction check: is the HFD effect different on metformin?
+dds_int <- DESeqDataSetFromMatrix(counts[rownames(dds), ], samples,
+                                  design = ~ treatment * diet)
+dds_int <- DESeq(dds_int, quiet = TRUE)
+res_int <- results(dds_int, name = "treatmentMetformin.dietHFD") |>
+  as.data.frame() |> rownames_to_column("gene") |>
+  select(gene, int_lfc = log2FoldChange, int_p = pvalue)
+
+vsd <- vst(dds, blind = FALSE)
+```
+
+## 1. Composition check
+
+```{r composition}
+mk <- stack(markers) |> rename(gene = values, compartment = ind)
+res_diet |>
+  inner_join(mk, by = "gene") |>
+  select(compartment, gene, baseMean, log2FoldChange, lfcSE, pvalue, padj) |>
+  mutate(across(where(is.numeric), \(x) signif(x, 3)))
+```
+
+## 2. Gene-set tests (camera, HFD vs NCD)
+
+```{r camera}
+design <- model.matrix(~ treatment + diet, samples)
+idx <- ids2indices(gene_sets, rownames(vsd))
+cam <- camera(assay(vsd), idx, design, contrast = "dietHFD") |>
+  rownames_to_column("gene_set")
+cam
+```
+
+## 3. Per-gene results
+
+```{r per-gene}
+gs <- stack(gene_sets) |> rename(gene = values, gene_set = ind) |>
+  distinct(gene, .keep_all = TRUE)
+
+hfd_gene <- res_diet |>
+  inner_join(gs, by = "gene") |>
+  left_join(res_int, by = "gene") |>
+  mutate(padj_set = p.adjust(pvalue, "BH")) |>     # BH within this gene panel
+  arrange(pvalue) |>
+  select(gene_set, gene, baseMean, log2FoldChange, lfcSE, pvalue,
+         padj_genome = padj, padj_set, int_lfc, int_p)
+
+hfd_gene |> mutate(across(where(is.numeric), \(x) signif(x, 3)))
+write_csv(hfd_gene, file.path(out_dir, "hfd_yap_taz_mechano_gene_stats.csv"))
+write_csv(cam, file.path(out_dir, "hfd_yap_taz_mechano_camera.csv"))
+```
+
+```{r fig, fig.height=9}
+fig <- hfd_gene |>
+  mutate(gene = reorder(gene, log2FoldChange),
+         sig = case_when(padj_set < 0.05 ~ "FDR < 0.05",
+                         pvalue < 0.05   ~ "p < 0.05",
+                         TRUE            ~ "ns")) |>
+  ggplot(aes(log2FoldChange, gene, colour = sig)) +
+  geom_vline(xintercept = 0, colour = "grey50") +
+  geom_errorbarh(aes(xmin = log2FoldChange - 1.96 * lfcSE,
+                     xmax = log2FoldChange + 1.96 * lfcSE), height = 0) +
+  geom_point(size = 2) +
+  facet_grid(gene_set ~ ., scales = "free_y", space = "free_y") +
+  scale_colour_manual(values = c("FDR < 0.05" = "#C44E52",
+                                 "p < 0.05" = "#E8A33D", ns = "grey60")) +
+  labs(x = "log2 fold change, HFD vs NCD (± 95% CI)", y = NULL, colour = NULL,
+       subtitle = "GSE176118, DESeq2 ~ treatment + diet, n = 8 vs 8") +
+  theme_bw(base_size = 10) +
+  theme(axis.text.y = element_text(face = "italic"))
+fig
+ggsave(file.path(out_dir, "FIG_hfd_yap_taz_mechano.pdf"), fig,
+       width = 6.5, height = 10)
+```

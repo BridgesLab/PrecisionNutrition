@@ -1,0 +1,225 @@
+---
+title: "YAP/TAZ and mechanotransduction genes — mammary snRNAseq (WT vs adipocyte Oxtr-KO)"
+author: "Dave Bridges"
+format:
+  html:
+    toc: true
+    df-print: paged
+    fig-width: 10
+    fig-height: 6
+execute:
+  warning: false
+  message: false
+---
+
+## Purpose and caveat
+
+This **is not an HFD comparison**. This dataset is chow-only, WT vs adipocyte
+*Oxtr*-KO (4 vs 4 animals). The goals are:
+
+1. Find which compartments express YAP/TAZ and mechanotransduction genes well
+   enough to analyse (detection, per-animal pseudobulk), so that the HFD bulk
+   data can be targeted once it turns up.
+2. Check whether adipocyte *Oxtr* loss itself moves these pathways.
+
+Same statistical approach as `violin_expression.qmd` (in the snRNAseq
+Desktop folder): **per-animal pseudobulk
+means** (n = 4 vs 4), with Welch t-tests on the animal means. Nuclei are not
+treated as replicates.
+
+```{r setup}
+suppressPackageStartupMessages({
+  library(Seurat)
+  library(SeuratObject)
+  library(dplyr)
+  library(tidyr)
+  library(tibble)
+  library(ggplot2)
+})
+
+rds_path   <- "~/Desktop/mammary snRNAseq/seurat.rds"   # ~1.9 GB, not in repo
+group_col  <- "perturbation"
+group_lvls <- c("WT", "KO")
+sample_col <- "name"
+out_dir    <- "output/mechano"
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+group_cols <- c(WT = "#4C72B0", KO = "#C44E52")
+
+compartment_map <- c(
+  "MEC1" = "Epithelial", "MEC2" = "Epithelial", "MEC3" = "Epithelial",
+  "MEC4" = "Epithelial", "MEC5" = "Epithelial", "MEC6" = "Epithelial",
+  "Female Epithelial cells 1" = "Epithelial",
+  "Female Epithelial cells 2" = "Epithelial",
+  "Myoepithelial cells 1" = "Myoepithelial",
+  "Myoepithelial cells 2" = "Myoepithelial",
+  "Adipocytes" = "Adipocyte",
+  "ASPCs_Pdgfra" = "Fibroblast/ASPC", "ASPCs_Dpp4" = "Fibroblast/ASPC",
+  "MacMono 1" = "Immune", "MacMono 2" = "Immune", "B cells" = "Immune",
+  "Endothelial cells" = "Endothelial",
+  "Pericyte cells" = "Pericyte"
+)
+# Compartments with enough nuclei to interpret (see ANALYSIS.md)
+interp_comps <- c("Epithelial", "Myoepithelial", "Adipocyte",
+                  "Fibroblast/ASPC", "Endothelial")
+```
+
+## Gene sets
+
+```{r gene-sets}
+gene_sets <- list(
+  # Hippo core: YAP/TAZ, TEAD partners, upstream kinases
+  Hippo_core = c("Yap1", "Wwtr1", "Tead1", "Tead2", "Tead3", "Tead4",
+                 "Lats1", "Lats2", "Stk3", "Stk4", "Sav1", "Mob1a", "Nf2"),
+  # Canonical YAP/TAZ-TEAD transcriptional targets (conserved signature,
+  # after Cordenonsi 2011 / Wang 2018)
+  YAP_TAZ_targets = c("Ccn1", "Ccn2", "Ankrd1", "Amotl2", "Axl", "Cdc42ep3",
+                      "F3", "Fjx1", "Nt5e", "Ptpn14", "Nuak2", "Tgfb2",
+                      "Crim1", "Gadd45b", "Dusp1", "Tnfrsf12a", "Asap1",
+                      "Ahnak", "Lmo7", "Fstl1", "Ccdc80", "Arhgef17"),
+  # Force sensing / focal adhesion / actomyosin -> MRTF/SRF
+  Mechanosensing = c("Piezo1", "Piezo2", "Trpv4", "Itgb1", "Itga5", "Ptk2",
+                     "Vcl", "Tln1", "Zyx", "Rhoa", "Rock1", "Rock2",
+                     "Mrtfa", "Mrtfb", "Srf", "Lmna", "Cav1", "Actb"),
+  # ECM / stiffness producers
+  ECM_stiffness = c("Col1a1", "Col1a2", "Col3a1", "Fn1", "Lox", "Loxl2",
+                    "Tnc", "Sparc")
+)
+```
+
+```{r load}
+obj <- readRDS(path.expand(rds_path))
+DefaultAssay(obj) <- "RNA"
+obj <- NormalizeData(obj, assay = "RNA", verbose = FALSE)
+obj@meta.data[[group_col]] <- factor(obj@meta.data[[group_col]], levels = group_lvls)
+obj$celltype <- Idents(obj)
+obj$compartment <- factor(unname(compartment_map[as.character(obj$celltype)]),
+                          levels = unique(compartment_map))
+
+# Drop genes absent from the object
+gene_sets <- lapply(gene_sets, \(g) intersect(g, rownames(obj)))
+lengths(gene_sets)
+setdiff(unlist(gene_sets), rownames(obj))   # anything missing
+```
+
+## 1. Module scores (per nucleus, then per-animal mean)
+
+`AddModuleScore` subtracts an expression-matched random control set, so a score
+near 0 means "no more than background".
+
+```{r module-scores}
+set.seed(1)
+obj <- AddModuleScore(obj, features = gene_sets, name = "mod_", ctrl = 100)
+mod_cols <- paste0("mod_", seq_along(gene_sets))
+names(mod_cols) <- names(gene_sets)
+
+mod_pb <- obj@meta.data |>
+  select(compartment, sample = all_of(sample_col), group = all_of(group_col),
+         all_of(unname(mod_cols))) |>
+  pivot_longer(all_of(unname(mod_cols)), names_to = "mod", values_to = "score") |>
+  mutate(gene_set = names(mod_cols)[match(mod, mod_cols)]) |>
+  group_by(gene_set, compartment, group, sample) |>
+  summarise(score = mean(score), n_nuclei = n(), .groups = "drop")
+
+mod_stats <- mod_pb |>
+  filter(compartment %in% interp_comps) |>
+  group_by(gene_set, compartment) |>
+  summarise(WT = mean(score[group == "WT"]),
+            KO = mean(score[group == "KO"]),
+            diff_KO_WT = KO - WT,
+            p_value = t.test(score ~ group)$p.value,
+            .groups = "drop") |>
+  group_by(gene_set) |>
+  mutate(p_adj = p.adjust(p_value, "BH")) |>
+  ungroup() |>
+  arrange(gene_set, p_value)
+mod_stats
+```
+
+```{r module-fig, fig.height=7}
+mod_fig <- mod_pb |>
+  filter(compartment %in% interp_comps) |>
+  ggplot(aes(group, score, fill = group)) +
+  stat_summary(fun = mean, geom = "col", width = 0.6, alpha = 0.6) +
+  stat_summary(fun.data = mean_se, geom = "errorbar", width = 0.2) +
+  geom_jitter(aes(colour = group), width = 0.1, size = 1.5, show.legend = FALSE) +
+  geom_hline(yintercept = 0, linewidth = 0.3, colour = "grey40") +
+  facet_grid(gene_set ~ compartment, scales = "free_y") +
+  scale_fill_manual(values = group_cols) +
+  scale_colour_manual(values = group_cols) +
+  labs(x = NULL, y = "Module score (per-animal mean)",
+       subtitle = "Bars = mean ± SE of 4 per-animal means; points = animals") +
+  theme_bw(base_size = 10) +
+  theme(legend.position = "none", strip.text.y = element_text(size = 8))
+mod_fig
+ggsave(file.path(out_dir, "FIG_yap_taz_mechano_modules.pdf"), mod_fig,
+       width = 10, height = 8)
+```
+
+## 2. Per-gene: detection and KO − WT
+
+```{r per-gene}
+all_genes <- unique(unlist(gene_sets))
+gene_set_of <- stack(gene_sets) |> distinct(values, .keep_all = TRUE) |>
+  select(gene = values, gene_set = ind)
+
+expr <- FetchData(obj, vars = all_genes, layer = "data") |>
+  rownames_to_column("cell") |>
+  pivot_longer(-cell, names_to = "gene", values_to = "expr") |>
+  left_join(obj@meta.data |> rownames_to_column("cell") |>
+              select(cell, compartment, sample = all_of(sample_col),
+                     group = all_of(group_col)), by = "cell")
+
+gene_pb <- expr |>
+  group_by(gene, compartment, group, sample) |>
+  summarise(mean_expr = mean(expr), pct_detected = 100 * mean(expr > 0),
+            .groups = "drop")
+
+gene_stats <- gene_pb |>
+  filter(compartment %in% interp_comps) |>
+  group_by(gene, compartment) |>
+  summarise(pct_detected = mean(pct_detected),
+            WT = mean(mean_expr[group == "WT"]),
+            KO = mean(mean_expr[group == "KO"]),
+            diff_KO_WT = KO - WT,
+            p_value = tryCatch(t.test(mean_expr ~ group)$p.value,
+                               error = \(e) NA_real_),
+            .groups = "drop") |>
+  left_join(gene_set_of, by = "gene") |>
+  group_by(compartment) |>
+  mutate(p_adj = p.adjust(p_value, "BH")) |>   # BH within compartment
+  ungroup()
+
+# Only genes detected in >= 10% of nuclei are worth reading
+gene_stats |>
+  filter(pct_detected >= 10) |>
+  arrange(p_value) |>
+  select(gene_set, gene, compartment, pct_detected, WT, KO, diff_KO_WT,
+         p_value, p_adj)
+
+write.csv(gene_stats, file.path(out_dir, "yap_taz_mechano_gene_stats.csv"),
+          row.names = FALSE)
+write.csv(mod_stats, file.path(out_dir, "yap_taz_mechano_module_stats.csv"),
+          row.names = FALSE)
+```
+
+```{r heatmap, fig.height=11}
+hm <- gene_stats |>
+  mutate(diff_plot = ifelse(pct_detected >= 10, diff_KO_WT, NA),
+         sig = case_when(p_value < 0.01 ~ "**", p_value < 0.05 ~ "*", TRUE ~ ""),
+         gene = factor(gene, levels = rev(all_genes))) |>
+  ggplot(aes(compartment, gene, fill = diff_plot)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = sig), size = 3) +
+  facet_grid(gene_set ~ ., scales = "free_y", space = "free_y") +
+  scale_fill_gradient2(low = "#4C72B0", mid = "white", high = "#C44E52",
+                       midpoint = 0, na.value = "grey90",
+                       name = "KO − WT\n(log-expr)") +
+  labs(x = NULL, y = NULL,
+       subtitle = "Grey = detected in <10% of nuclei; * p<0.05, ** p<0.01 (unadjusted, n = 4 vs 4)") +
+  theme_minimal(base_size = 10) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        axis.text.y = element_text(face = "italic"))
+hm
+ggsave(file.path(out_dir, "FIG_yap_taz_mechano_heatmap.pdf"), hm,
+       width = 6, height = 11)
+```

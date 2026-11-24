@@ -809,3 +809,248 @@ ggplot(hm, aes(column, gene, fill = pmax(pmin(z, 5), -5))) +
        subtitle = "First three columns signed so red = moves with DHA. Metformin columns unsigned\n(DHA unchanged, so large values = off-target). Last column: TSC + HFD dam-level t.") +
   theme_nom + theme(panel.grid = element_blank(), axis.text.x = element_text(size = 9))
 ```
+
+## Exploratory candidate: *Acsl4*
+
+*Acsl4* came from looking for the best lipid-handling candidate in OXTR alone,
+the model with the clearest DHA adaptation. It is not a membrane transporter:
+fatty-acid uptake is largely "vectorial acylation", where the acyl-CoA
+synthetase traps the incoming fatty acid as acyl-CoA. ACSL4 strongly prefers
+arachidonate and DHA and channels them into phospholipids.
+
+The figures show the case **for** *Acsl4* (same direction as DHA in TSC, OXTR
+and HFD; matches the OXTR fatty-acid pattern; epithelial) and the case
+**against** it: metformin on NCD lowers *Acsl4* ~2.8-fold with no change in
+milk DHA (the negative control fails), and there is no dam-level association
+within groups. It was picked partly on biology from a list of lipid-handling
+genes, so its p-values are not corrected for that selection.
+
+```{r acsl4-oxtr-screen}
+# OXTR alone: epithelial pseudobulk KO vs flox, lipid-handling genes ranked
+ox_d   <- model.matrix(~ factor(ox_grp$group, levels = c("flox", "KO")))
+ox_keep <- rowSums(ox_rna[, ox_grp$rna_id] >= 10) >= 4
+ox_fit <- eBayes(lmFit(voom(ox_rna[ox_keep, ox_grp$rna_id], ox_d,
+                            lib.size = norm_lib(ox_rna[, ox_grp$rna_id])), ox_d))
+ox_tt  <- topTable(ox_fit, coef = 2, number = Inf) |> rownames_to_column("gene") |>
+  as_tibble() |> mutate(rank = row_number())
+
+c(genes = nrow(ox_tt), fdr_10 = sum(ox_tt$adj.P.Val < 0.1))
+lipid_handling <- "^(Slc27a|Cd36|Fabp|Mfsd2a|Lipg|Lpl$|Gpihbp1|Ldlr|Lrp8|Scarb|Abca1|Abcg|Pla2g|Lpcat|Mboat|Agpat|Acsl|Plin|Pnpla|Lpin|Btn1a1|Elovl)"
+ox_tt |> filter(str_detect(gene, lipid_handling)) |> slice_head(n = 15) |>
+  select(gene, logFC, AveExpr, P.Value, adj.P.Val, rank) |>
+  mutate(across(where(is.numeric), \(x) signif(x, 2)))
+```
+
+```{r acsl4-models, fig.width=8, fig.height=5}
+# Acsl4 change vs milk DHA change in every perturbation (both log2)
+ct_key <- c(TSC = "KO vs WT", OXTR = "KO vs flox", HFD = "HFD_Control vs NCD_Control",
+            Met_NCD = "NCD_Metformin vs NCD_Control", Met_HFD = "HFD_Metformin vs HFD_Control")
+ct_lab <- c(TSC = "TSC KO", OXTR = "OXTR KO", HFD = "HFD", Met_NCD = "Met (NCD)", Met_HFD = "Met (HFD)")
+dha_ct <- contrasts |> distinct(contrast, dha_lr, dha_se) |>
+  mutate(key = names(ct_key)[match(contrast, ct_key)])
+
+acsl4_ct <- gs |> filter(gene == "Acsl4") |>
+  mutate(se = abs(lfc / z)) |>
+  left_join(dha_ct, by = c("contrast" = "key")) |>
+  mutate(dha_l2 = dha_lr / log(2), dha_l2_se = dha_se / log(2),
+         study = if_else(str_starts(contrast, "Met") | contrast == "HFD", "HFD", contrast),
+         label = ct_lab[contrast])
+
+fit_w <- lm(dha_l2 ~ lfc, acsl4_ct, weights = 1 / dha_l2_se^2)
+
+ggplot(acsl4_ct, aes(lfc, dha_l2)) +
+  geom_hline(yintercept = 0, colour = muted, linewidth = 0.3) +
+  geom_vline(xintercept = 0, colour = muted, linewidth = 0.3) +
+  geom_abline(intercept = coef(fit_w)[1], slope = coef(fit_w)[2],
+              colour = ink2, linewidth = 0.5, linetype = 2) +
+  geom_errorbar(aes(ymin = dha_l2 - dha_l2_se, ymax = dha_l2 + dha_l2_se),
+                width = 0, colour = "#b9b8b3") +
+  geom_errorbar(aes(xmin = lfc - se, xmax = lfc + se), width = 0,
+                colour = "#b9b8b3", orientation = "y") +
+  geom_point(aes(colour = study, shape = study), size = 3.2) +
+  ggrepel::geom_text_repel(aes(label = label), size = 3.3, colour = ink,
+                           min.segment.length = 0, box.padding = 0.6) +
+  scale_colour_manual(values = c(TSC = "#2a78d6", HFD = "#eb6834", OXTR = "#1baf7a")) +
+  scale_shape_manual(values = c(TSC = 16, HFD = 17, OXTR = 15)) +
+  labs(x = "Mammary Acsl4 (log2 fold change ± SE)",
+       y = "Milk DHA mol% (log2 ratio ± SE)", colour = NULL, shape = NULL,
+       title = "Acsl4 tracks DHA in TSC, OXTR and HFD, but not with metformin",
+       subtitle = "Up in TSC and OXTR KO (DHA ↑), down with HFD (DHA ↓); metformin on NCD lowers Acsl4\nwithout changing DHA. TSC/HFD bulk; OXTR epithelial pseudobulk. Dashed: weighted fit, all five.") +
+  theme_nom + theme(legend.position = "top", legend.justification = "left")
+```
+
+```{r acsl4-family, fig.width=8, fig.height=5}
+# Acsl4 against the other acyl-CoA synthetases and FA uptake genes
+fam <- c("Acsl1", "Acsl3", "Acsl4", "Acsl5", "Acsl6", "Acsbg1",
+         paste0("Slc27a", 1:6), "Cd36", "Mfsd2a", "Lipg", "Lpcat3")
+fam_hm <- nominated |>
+  filter(gene %in% fam) |>
+  transmute(gene, stouffer,
+            `TSC KO\n(DHA ↑)` = a_TSC, `OXTR KO\n(DHA ↑)` = a_OXTR, `HFD\n(DHA ↓)` = a_HFD,
+            `Met NCD\n(DHA ≈)` = Met_NCD, `Met HFD\n(DHA ≈)` = Met_HFD,
+            `Dam level\n(t)` = dam_t) |>
+  pivot_longer(-c(gene, stouffer), names_to = "column", values_to = "z") |>
+  mutate(column = factor(column, levels = unique(column)),
+         gene = reorder(gene, stouffer),
+         face = if_else(gene == "Acsl4", "bold", "plain"))
+
+ggplot(fam_hm, aes(column, gene, fill = pmax(pmin(z, 4), -4))) +
+  geom_tile(colour = "#fcfcfb", linewidth = 0.8) +
+  geom_text(aes(label = sprintf("%.1f", z), fontface = face), size = 2.8, colour = ink) +
+  geom_vline(xintercept = c(3.5, 5.5), colour = ink2, linewidth = 0.4) +
+  scale_fill_gradient2(low = "#2a78d6", mid = "#f0efec", high = "#e34948",
+                       midpoint = 0, limits = c(-4, 4), name = "z") +
+  scale_x_discrete(position = "top") +
+  labs(x = NULL, y = NULL,
+       title = "Among acyl-CoA synthetases and FA uptake genes, only Acsl4 tracks DHA in all three models",
+       subtitle = "First three columns signed so red = moves with DHA; rows ordered by Stouffer z. Metformin columns:\nDHA unchanged, so large values are off-target (Acsl4 −3.5 on NCD). Genes below expression filters omitted.") +
+  theme_nom + theme(panel.grid = element_blank(), axis.text.x = element_text(size = 9),
+                    plot.title = element_text(size = 11))
+```
+
+```{r acsl4-oxtr, fig.width=10, fig.height=4.4}
+# OXTR: Acsl4 per dam (epithelium) beside the milk fatty-acid changes (other dams)
+acsl4_dam <- tibble(rna_id = ox_grp$rna_id,
+                    group = factor(ox_grp$group, levels = c("flox", "KO")),
+                    acsl4 = ox_lcpm["Acsl4", ox_grp$rna_id])
+acsl4_tt <- ox_tt |> filter(gene == "Acsl4")
+
+p_dam <- ggplot(acsl4_dam, aes(group, acsl4)) +
+  stat_summary(fun = mean, geom = "crossbar", width = 0.5, colour = ink, linewidth = 0.3) +
+  geom_point(aes(colour = group), size = 2.8,
+             position = position_jitter(width = 0.08, height = 0, seed = 2)) +
+  scale_colour_manual(values = c(flox = "#8f8e89", KO = "#1baf7a"), guide = "none") +
+  labs(x = NULL, y = "Epithelial Acsl4 (log2 CPM)",
+       title = "Epithelial Acsl4",
+       subtitle = sprintf("log2FC %+.2f, p = %s (4 vs 4 dams)",
+                          acsl4_tt$logFC, signif(acsl4_tt$P.Value, 2))) +
+  theme_nom
+
+acsl4_sub <- c("AA", "DHA", "EPA")      # preferred ACSL4 substrates
+p_fa <- ox_fa |>
+  filter(item != "Total FA (nmol/mL)") |>
+  mutate(item = factor(item, levels = rev(c("DHA", "AA", "EPA", "LA", "Oleate", "Palmitate"))),
+         sub = if_else(item %in% acsl4_sub, "ACSL4-preferred substrate", "Other")) |>
+  ggplot(aes(lfc, item)) +
+  geom_vline(xintercept = 0, colour = muted, linewidth = 0.4) +
+  geom_linerange(aes(xmin = lo, xmax = hi, colour = sub), linewidth = 0.9) +
+  geom_point(aes(colour = sub), size = 3) +
+  scale_colour_manual(values = c(`ACSL4-preferred substrate` = "#1baf7a", Other = "#8f8e89")) +
+  labs(x = "Milk mol%, KO vs flox (log2 FC, 95% CI)", y = NULL, colour = NULL,
+       title = "Milk fatty acids",
+       subtitle = "5 KO vs 6 flox dams (not the sequenced dams)") +
+  theme_nom + theme(legend.position = "top", legend.justification = "left")
+
+patchwork::wrap_plots(p_dam, p_fa, widths = c(1, 2)) +
+  patchwork::plot_annotation(
+    title = "OXTR KO: higher epithelial Acsl4 alongside milk enriched in AA and DHA",
+    subtitle = "Two of the three preferred ACSL4 substrates rise; EPA does not.",
+    theme = theme_nom)
+```
+
+```{r acsl4-cells-dams, fig.width=10, fig.height=4.4}
+# Where it is expressed, and the dam-level caveat
+acsl4_cells <- sn_annot |>
+  mutate(hit = as.logical(sn_mat[match("Acsl4", rownames(sn_mat)), sn_annot$barcode] > 0)) |>
+  group_by(compartment) |>
+  summarise(n = n(), pct = 100 * mean(hit), .groups = "drop") |>
+  filter(n >= 50) |>
+  mutate(compartment = reorder(compartment, pct), is_epi = compartment == "Epithelial")
+
+p_cells <- ggplot(acsl4_cells, aes(pct, compartment)) +
+  geom_col(aes(fill = is_epi), width = 0.7) +
+  geom_text(aes(label = sprintf("%.1f%%", pct)), hjust = -0.15, size = 3.2, colour = ink2) +
+  scale_fill_manual(values = c(`TRUE` = "#2a78d6", `FALSE` = "#c9d9ef"), guide = "none") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.25))) +
+  labs(x = "Nuclei with ≥ 1 count (%)", y = NULL, title = "Most frequent in luminal epithelium",
+       subtitle = "OXTR snRNA, compartments with ≥ 50 nuclei") +
+  theme_nom
+
+multi_a <- pd$sg %in% names(which(table(pd$sg) > 1))
+acsl4_res <- tibble(study = pd$study[multi_a],
+                    x = residuals(lm(log_cpm(cnt)["Acsl4", pd$rna_id[multi_a]] ~ droplevels(pd$sg[multi_a]))),
+                    y = residuals(lm(log(pd$dha_molpct[multi_a]) ~ droplevels(pd$sg[multi_a]))))
+acsl4_r <- cor.test(acsl4_res$x, acsl4_res$y)
+
+p_res <- ggplot(acsl4_res, aes(x, y)) +
+  geom_hline(yintercept = 0, colour = muted, linewidth = 0.3) +
+  geom_vline(xintercept = 0, colour = muted, linewidth = 0.3) +
+  geom_smooth(method = "lm", colour = ink2, fill = "#ecebe8", linewidth = 0.6) +
+  geom_point(aes(colour = study, shape = study), size = 2.8) +
+  scale_colour_manual(values = study_col) +
+  scale_shape_manual(values = c(TSC = 16, HFD = 17)) +
+  labs(x = "Acsl4 vs group mean (log2 CPM)", y = "Milk DHA vs group mean (log mol%)",
+       colour = NULL, shape = NULL,
+       title = "Caveat: within groups the trend runs the other way",
+       subtitle = sprintf("Within group, TSC + HFD (n = %d): r = %.2f, p = %s",
+                          nrow(acsl4_res), acsl4_r$estimate, signif(acsl4_r$p.value, 2))) +
+  theme_nom + theme(legend.position = "top", legend.justification = "left")
+
+patchwork::wrap_plots(p_cells, p_res, widths = c(1, 1.2))
+```
+
+## OXTR: EPA vs DHA by lipid pool
+
+In whole OXTR KO milk DHA mol% rises while EPA falls. Splitting the lipidomics
+into pools shows where they diverge. The dashed line in each panel is the
+change in the pool's total acyl chains: a fatty acid to the right of it is
+retained relative to its pool, one to the left is depleted.
+
+```{r oxtr-pools, fig.width=10, fig.height=4.6}
+pool_fa <- c(`18:2` = "LA (18:2)", `18:3` = "ALA (18:3)", `20:4` = "AA (20:4)",
+             `20:5` = "EPA (20:5)", `22:5` = "DPA (22:5)", `22:6` = "DHA (22:6)")
+fa_pool <- read_csv("data/OXTR/fa_by_pool.csv", show_col_types = FALSE) |>
+  filter(!excluded_upstream, pool %in% c("TG+DG", "Diacyl PL"))
+
+pool_tot <- fa_pool |> group_by(sample_id, group, pool) |>
+  summarise(nmol = sum(nmol), .groups = "drop") |>
+  group_by(pool) |> summarise(ko_vs_flox(nmol, group), .groups = "drop")
+
+pool_chg <- fa_pool |> filter(chain %in% names(pool_fa)) |>
+  group_by(pool, chain) |> summarise(ko_vs_flox(nmol, group), .groups = "drop") |>
+  mutate(fa = factor(pool_fa[chain], levels = rev(pool_fa)),
+         focus = chain %in% c("20:5", "22:6"),
+         pool = factor(pool, levels = c("TG+DG", "Diacyl PL")))
+
+p_pool <- ggplot(pool_chg, aes(lfc, fa)) +
+  geom_vline(xintercept = 0, colour = muted, linewidth = 0.4) +
+  geom_vline(data = pool_tot |> mutate(pool = factor(pool, levels = levels(pool_chg$pool))),
+             aes(xintercept = lfc), linetype = 2, colour = ink2, linewidth = 0.5) +
+  geom_linerange(aes(xmin = lo, xmax = hi, colour = focus), linewidth = 0.9) +
+  geom_point(aes(colour = focus), size = 3) +
+  facet_wrap(~ pool) +
+  scale_colour_manual(values = c(`TRUE` = ink, `FALSE` = "#a3a29d"), guide = "none") +
+  labs(x = "KO vs flox, nmol/mL (log2 FC, 95% CI)", y = NULL,
+       title = "Change by pool",
+       subtitle = "Dashed: change in the pool's total acyl chains") +
+  theme_nom
+
+pl_share <- fa_pool |> filter(chain %in% names(pool_fa)) |>
+  group_by(sample_id, group, chain) |>
+  summarise(pct_pl = 100 * sum(nmol[pool == "Diacyl PL"]) / sum(nmol), .groups = "drop") |>
+  group_by(group, chain) |> summarise(pct_pl = mean(pct_pl), .groups = "drop") |>
+  mutate(fa = factor(pool_fa[chain], levels = rev(pool_fa)),
+         group = factor(group, levels = c("flox", "KO")),
+         focus = chain %in% c("20:5", "22:6"))
+
+p_share <- ggplot(pl_share, aes(pct_pl, fa)) +
+  geom_line(aes(group = fa), colour = "#c9c8c3", linewidth = 1) +
+  geom_point(aes(colour = group), size = 3) +
+  scale_colour_manual(values = c(flox = "#8f8e89", KO = "#1baf7a")) +
+  labs(x = "% of the fatty acid carried in diacyl PL", y = NULL, colour = NULL,
+       title = "Phospholipid share",
+       subtitle = "Rest is in TG+DG") +
+  theme_nom + theme(legend.position = "top", legend.justification = "left")
+
+patchwork::wrap_plots(p_pool, p_share, widths = c(2, 1)) +
+  patchwork::plot_annotation(
+    title = "OXTR KO: EPA and DHA are both kept in phospholipid; they diverge in triglyceride",
+    subtitle = "TG+DG carries >95% of milk fatty acids, so the TG pattern sets whole-milk mol%. 5 KO vs 6 flox dams.",
+    theme = theme_nom)
+```
+
+```{r oxtr-pools-table}
+pool_chg |> select(pool, fa, lfc, p) |> arrange(pool, fa) |>
+  mutate(across(where(is.numeric), \(x) signif(x, 2)))
+pool_tot |> select(pool, lfc, p) |> mutate(across(where(is.numeric), \(x) signif(x, 2)))
+```

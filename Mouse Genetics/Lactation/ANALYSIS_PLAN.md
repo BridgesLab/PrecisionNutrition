@@ -56,6 +56,7 @@ genes.
 | Exploratory | *Slc27a4* | *SLC27A4* | FATP4, long-chain FA uptake; weak dam-level PUFA association in mouse |
 | Exploratory | *Pla2g4a* | *PLA2G4A* | cPLA2α; tracks DHA across models at group level, not between dams |
 | Exploratory | *Limd1* | *LIMD1* | Strongest dam-level DHA association in mouse; wrong direction in OXTR |
+| Exploratory | *Acsl4* | *ACSL4* | PUFA-preferring acyl-CoA synthetase (AA, DHA → phospholipid); best lipid-handling candidate in OXTR; tracks DHA in TSC, OXTR and HFD |
 
 Holm correction across the two primary genes, within each arm. The exploratory
 genes were nominated from the mouse data (see [Interim findings](#interim-findings-mouse-24-nov-2026))
@@ -288,12 +289,45 @@ adjusted for epithelial fraction.
   stronger support was the normalisation artefact.
 - *Limd1*: strongest dam-level gene (within-group t ≈ 4.8) but opposite
   direction in OXTR.
+- *Acsl4* (added 24 Nov 2026): the best lipid-handling candidate when OXTR
+  is analysed alone. No OXTR epithelial gene reaches FDR < 0.1 (4 vs 4
+  dams); among lipid-handling genes *Acsl4* is up 0.51 log2 (p = 0.04),
+  most frequent in luminal epithelium (38% of nuclei), and ACSL4's
+  preferred substrates AA and DHA are the fatty acids enriched in KO milk
+  (EPA, also a substrate, falls). It goes with DHA in all three models
+  (signed z: TSC +1.7, OXTR +2.1, HFD +2.3; Stouffer 3.5), the only
+  acyl-CoA synthetase or FA uptake gene to do so. **Against it:** metformin
+  on NCD lowers *Acsl4* ~2.8-fold with no change in DHA (negative control
+  fails), and within groups the dam-level trend is negative (r = −0.43,
+  p = 0.07). Metformin changes no milk fatty acid significantly (AA −0.32,
+  p = 0.12 on NCD; others ≤ ±0.46, p ≥ 0.12), so metformin likely acts on
+  *Acsl4* through a separate route (e.g. AMPK), and/or ACSL4 mRNA is not
+  rate-limiting for milk PUFA in this range; NCD + metformin has only 2–3
+  milk dams. Chosen partly on biology, so not selection-corrected. Worth
+  testing at the protein level (ACSL4 western/IHC in OXTR or TSC tissue)
+  and in IMAGE-GDM / qPCR.
+- The same OXTR comparison detects the expected drop in milk-fat synthesis
+  genes in epithelium (*Pnpla3*, *Agpat1*, *Plin2*, *Btn1a1*; p ≤ 0.03),
+  so it can see lipid-program changes; FA transporters (*Slc27a4*,
+  *Cd36*, *Lpl*, *Lipg*, *Mfsd2a*) do not change, and *Slc27a3* (FATP3)
+  falls (−0.76, p = 0.008).
 
 **OXTR lipid classes (group level)**
 - KO milk keeps the same absolute phospholipid DHA (PC-DHA ×1.0, PE-DHA ×1.5,
   LPE-DHA ×1.4) while total PC/PE/LPE fall 2–4×, so DHA's share of each class
   rises 3–5× (p ≤ 0.005). TG-DHA falls (×0.5) with total TG.
 - Only 20–22-carbon PUFA rise (DHA +0.73, AA +0.53 log2); LA and EPA fall.
+- **EPA vs DHA by pool** (`data/OXTR/fa_by_pool.csv`): in diacyl
+  phospholipid both are kept while the pool shrinks (pool −1.33 log2; EPA
+  −0.81, DHA +0.56), and the share of each carried in phospholipid doubles
+  (EPA 5.7% → 11.3%, DHA 1.4% → 3.3%). They diverge in TG+DG (pool −1.57):
+  EPA is depleted (−1.99, p = 0.0009) while DHA is retained (−0.86). TG
+  carries > 95% of milk FA, so this sets whole-milk mol%. The DHA:EPA ratio in
+  TG rises ~2.2×, with DPA (−1.20) in between, consistent with more upstream
+  EPA → DPA → DHA conversion (peripheral) or selective TG handling;
+  plasma/liver FA would distinguish these. So the gland's phospholipid route
+  does not discriminate EPA from DHA; the EPA/DHA discordance is a TG/supply
+  phenomenon.
 - Epithelial *Slc27a4*, *Mfsd2a*, *Lipg* and *Pla2g4a* do not change.
 - **LPC-DHA is at the detection limit** (detected in 3/6 flox, 3/5 KO;
   0.005–0.09 nmol/mL) and should not be used as an outcome in this panel.

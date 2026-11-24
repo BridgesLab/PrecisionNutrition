@@ -197,3 +197,31 @@ bind_rows(
   summarise(n = n(), across(c(dha_molpct, pc_dha, lpc_dha, total_fat), mean),
             .groups = "drop")
 ```
+
+## Fatty acids by lipid pool
+
+Per dam, the nmol/mL of each acyl chain carried in each lipid pool
+(FAME-equivalent, as above), written to `data/OXTR/fa_by_pool.csv` (tracked).
+Pools: **TG+DG** (neutral glycerolipid), **diacyl PL** (PC, PE, PS, PI, PG),
+**lyso PL** (LPC, LPE; mostly near the detection limit), **other**.
+
+```{r fa-by-pool}
+pool_of <- function(cls) case_when(
+  cls %in% c("TG", "DG")                     ~ "TG+DG",
+  cls %in% c("PC", "PE", "PS", "PI", "PG")   ~ "Diacyl PL",
+  cls %in% c("LPC", "LPE")                   ~ "Lyso PL",
+  .default = "Other")
+
+fa_pool <- long |>
+  inner_join(chains |> select(class, lipid, chain), by = c("class", "lipid"),
+             relationship = "many-to-many") |>
+  mutate(pool = pool_of(class)) |>
+  group_by(sample_id = mouse_id, pool, chain) |>
+  summarise(nmol = sum(conc), .groups = "drop") |>
+  left_join(samples |> transmute(sample_id = mouse_id, group,
+                                 excluded_upstream = mouse_id == "546"),
+            by = "sample_id")
+
+write_csv(fa_pool, "data/OXTR/fa_by_pool.csv")
+count(fa_pool, pool)
+```

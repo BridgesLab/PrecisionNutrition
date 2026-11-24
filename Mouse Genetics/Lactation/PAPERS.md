@@ -12,6 +12,20 @@ For each paper:
 
 ## Mouse
 
+### Dietary LPC-DHA vs TG-DHA in lactating dams (added 2026-11-24)
+Dams fed DHA as LPC or as TG. LPC-DHA raised milk DHA about 5-fold more
+efficiently. No mammary RNA found, but it is the most direct functional support
+for the LPC-DHA → MFSD2A route, and a design to copy (± mammary RNA).
+- Links: [ProQuest record](https://www.proquest.com/docview/3217739353) · [Mfsd2a/LPC background (PMC5234714)](https://pmc.ncbi.nlm.nih.gov/articles/PMC5234714)
+- [ ] Find full citation and whether mammary tissue was collected
+- [ ] Ask authors for tissue / RNA if so
+
+### Oosting et al., n-3 LC-PUFA diets in lactating mice (added 2026-11-24)
+Lactating-mouse diets (including 5% DHA) rapidly shift milk n-3 fatty acids.
+Milk fatty acids only, no RNA found.
+- Links: [PMC4462764](https://pmc.ncbi.nlm.nih.gov/articles/PMC4462764)
+- [ ] Check for mammary tissue / RNA
+
 ### Rudolph, McManaman, Neville et al. (U Colorado), Physiol Genomics ~2007
 Mammary expression **microarrays**, late pregnancy into early lactation (FVB).
 Also 8% vs 40% fat diets on lactation days 5–10, looking at the switch between
@@ -48,6 +62,15 @@ safflower oil. Low priority: not genome-wide.
 
 ## Human
 
+### Adams et al., J Nutr 2022: DHA 1000 vs 200 mg/d in mothers of preterm infants (checked 2026-11-24)
+Randomized trial (Cincinnati, NCT01732874); milk-fat-layer mRNA from n ≈ 4–5
+per arm, with milk fatty acids from the parent trial.
+- **No public RNA-seq found** (checked by Dave, 2026-11-24). Only usable by
+  asking the authors for per-mother expression and milk DHA.
+- Links: [eScholarship](https://escholarship.org/uc/item/8pr2n68m) · [milk FA trial (PMC8564506)](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8564506/) · [ClinicalTrials.gov](https://clinicaltrials.gov/study/NCT01732874)
+- [x] Find data: none public
+- [ ] Optional: contact authors
+
 ### Mohammad & Haymond (Baylor), ~2013: secretory activation
 Milk fat globule mRNA plus milk fatty acid composition in 7 women, from 6 h to 42 d
 postpartum. Lipid genes, including SREBF1, tracked rising milk fat and de novo
@@ -66,25 +89,27 @@ breast tissue. LC2-C epithelial proportion went with higher milk fat.
 - [ ] Download
 - [ ] Incorporate
 
-### Cell Genomics 2024: "Human milk variation is shaped by maternal genetics…"
-Milk-cell gene expression in 269 participants, plus genetics and macronutrients
-(n = 171). Probably the Minnesota MILk cohort (Blekhman/Demerath/Albert), which
-may also have milk fatty acid data. Both cohort and lipid data are *unverified*.
-- Links: [Cell Genomics](https://www.cell.com/cell-genomics/fulltext/S2666-979X(24)00242-8)
-- [ ] Confirm cohort and whether lipid / fatty acid data exist
-- [ ] Find data
-- [ ] Download
+### Cell Genomics 2024: "Human milk variation is shaped by maternal genetics…" (updated 2026-11-24)
+Confirmed: the Minnesota MILK cohort (Demerath/Johnson/Albert). Milk-cell bulk
+RNA-seq in ~242 participants at 1 month, plus genetics and macronutrients. Milk
+lipids, including DHA, were described as **future work**, so not yet public.
+Expression signal is mostly immune cells, not lactocytes, so *MFSD2A* may be
+weak. Worth a direct inquiry about milk fatty acid data.
+- Links: [Cell Genomics](https://www.cell.com/cell-genomics/fulltext/S2666-979X(24)00242-8) · [UMN news](https://twin-cities.umn.edu/news-events/how-genes-affect-mothers-milk-and-infants)
+- [x] Confirm cohort
+- [ ] Ask whether milk FA / lipidomics exist for the RNA-seq participants
+- [ ] Download (dbGaP?)
 - [ ] Incorporate
 
-### bioRxiv preprint, Aug 2026: "Maternal diet and genetics shape the human milk metabolome"
-Milk metabolome plus milk-cell transcriptome plus genetics plus diet in one cohort.
-Possibly the closest human match. Not peer reviewed. Whether the metabolome
-includes lipids is *unverified*.
-- Links: [bioRxiv 10.64898/2026.08.11.744248](https://www.biorxiv.org/content/10.64898/2026.08.11.744248v1.full)
-- [ ] Confirm lipid coverage and cohort size
-- [ ] Find data
-- [ ] Download
-- [ ] Incorporate
+### MILK cohort milk metabolome + milk-cell transcriptome (PMC13640720) (checked 2026-11-24)
+Previously listed as the bioRxiv preprint "Maternal diet and genetics shape the
+human milk metabolome". MILK cohort (Minnesota) with milk metabolomics and
+milk-cell transcriptomics, but **no lipidomics or fatty acid profiling**
+(checked by Dave, 2026-11-24), so no milk DHA outcome.
+- Links: [PMC13640720](https://pmc.ncbi.nlm.nih.gov/articles/PMC13640720/) · [bioRxiv](https://www.biorxiv.org/content/10.64898/2026.08.11.744248v1.full)
+- [x] Confirm lipid coverage: none
+- [ ] Optional: ask whether milk FA was run on a subset; otherwise use only as a
+  human *MFSD2A*/*LIPG* expression reference
 
 ## Transcriptome only (no lipid data; reference / cell-type deconvolution)
 

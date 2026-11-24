@@ -81,9 +81,12 @@ geo_raw <- function(gse) {
 
 # Sample metadata from the GEO series matrix
 geo_pheno <- function(gse) {
-  g <- getGEO(gse, GSEMatrix = TRUE, getGPL = FALSE,
-              destdir = file.path(geo_dir, gse))
-  as_tibble(Biobase::pData(g[[1]]))
+  # Reuse a cached series matrix; getGEO() otherwise re-lists the GEO directory
+  cached <- file.path(geo_dir, gse, paste0(gse, "_series_matrix.txt.gz"))
+  g <- if (file.exists(cached)) getGEO(filename = cached, getGPL = FALSE)
+       else getGEO(gse, GSEMatrix = TRUE, getGPL = FALSE,
+                   destdir = file.path(geo_dir, gse))[[1]]
+  as_tibble(Biobase::pData(g))
 }
 
 write_counts <- function(m, path) {

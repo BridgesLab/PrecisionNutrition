@@ -1,0 +1,178 @@
+---
+title: "HFD × metformin milk fatty acids — per-dam summary"
+author: "Dave Bridges"
+format:
+  html:
+    toc: true
+    df-print: paged
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Purpose
+
+This turns the HFD × metformin GC-MS milk fatty acid workbook into one row per
+dam, in the format `data_check.qmd` expects, and writes it to
+`data/HFD/lipids.csv`.
+
+- **Source:** `data/HFD+Met GCMS.xlsx` (not in git). Each FA is nmol in the
+  lipid extract of 20 µL of milk.
+- **Tabs:**
+  - `Dec 18, 2017`: 10 milk samples. **Not used.** It is the first integration
+    of the same samples as `Jan 2019`.
+  - `Jan 2019`: the same 10 samples, re-integrated. Minor peaks were zeroed and
+    18:1 n-7/n-9 were swapped back for Ctrl 3. DHA is identical between the two
+    tabs. **Used.**
+  - `May 18, 2021`: 13 further dams. **Used.**
+- **Groups:** Ctrl = NCD control, Met = NCD + metformin, HFD = HFD control,
+  HFD+M = HFD + metformin. These are the labels used in `metadata/HFD_samples.csv`.
+- **Mouse IDs:** dams are numbered `nnnB`. Five 2017 samples (`Ctrl 1–4`,
+  `Met 1`) have no dam ID. They are kept but flagged, because they cannot be
+  linked to RNA.
+- **RNA linkage:** GEO (GSE176118) has no dam IDs, and the dam numbers are not
+  the library numbers (`1422-HS-n`), so a dam → library key is still needed.
+
+## How DHA is counted
+
+DHA mol% = 22:6 (n-3) ÷ the sum of all 34 FAs reported (C17:0 is the internal
+standard and is not reported). This matches the TSC GC-MS panel.
+
+## Setup
+
+```{r setup}
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(readr)
+  library(readxl)
+  library(stringr)
+  library(purrr)
+})
+
+lipid_xlsx <- "data/HFD+Met GCMS.xlsx"
+use_tabs   <- c("Jan 2019", "May 18, 2021")
+out_path   <- "data/HFD/lipids.csv"
+dir.create(dirname(out_path), recursive = TRUE, showWarnings = FALSE)
+```
+
+## Read the workbook
+
+Each tab has blocks of `Name` + `Amt (n mol)` columns. The rows above the
+`Amt (n mol)` header hold the group and dam ID, in a different order per tab.
+
+```{r read}
+read_tab <- function(tab) {
+  d    <- read_excel(lipid_xlsx, tab, col_names = FALSE, .name_repair = "minimal",
+                     col_types = "text")
+  hdr  <- which(apply(d, 1, \(r) any(r %in% "Amt (n mol)")))[1]
+  amt  <- which(unlist(d[hdr, ]) %in% "Amt (n mol)")
+  namc <- which(unlist(d[hdr, ]) %in% "Name")
+  rows <- (hdr + 1):nrow(d)
+
+  map_dfr(amt, function(j) {
+    lab <- unlist(d[seq_len(hdr - 1), j])
+    tibble(tab   = tab,
+           label = paste(lab[!is.na(lab)], collapse = " | "),
+           fa    = unlist(d[rows, max(namc[namc < j])]),
+           nmol  = suppressWarnings(as.numeric(unlist(d[rows, j]))))
+  }) |>
+    filter(str_detect(fa, "^\\d+:\\d+"), !is.na(nmol))
+}
+
+fa_long <- map_dfr(use_tabs, read_tab)
+distinct(fa_long, tab, label)
+```
+
+## Dam IDs and groups
+
+```{r samples}
+group_map <- c("Ctrl" = "NCD_Control", "Met" = "NCD_Metformin",
+               "HFD" = "HFD_Control", "HFD+M" = "HFD_Metformin")
+
+samples <- distinct(fa_long, tab, label) |>
+  mutate(dam      = str_extract(label, "\\d+B"),
+         note     = str_match(label, "\\(([^)]*)\\)")[, 2],     # e.g. "lit 4?"
+         group_raw = str_extract(label, "HFD\\+M|HFD|Ctrl|Met"),
+         group    = unname(group_map[group_raw]),
+         sample_id = coalesce(dam, str_replace(str_extract(label, "^(Ctrl|Met) \\d"),
+                                               " ", "_")),
+         batch    = if_else(tab == "Jan 2019", "2017", "2021"),
+         has_dam_id = !is.na(dam))
+
+stopifnot(!anyNA(samples$group), !anyDuplicated(samples$sample_id))
+count(samples, batch, group)
+```
+
+## Per-dam fatty acids
+
+```{r per-dam}
+fa_pct <- fa_long |>
+  group_by(tab, label) |>
+  mutate(molpct = 100 * nmol / sum(nmol)) |>
+  ungroup()
+
+pick <- function(x, name) x$molpct[x$fa == name]
+
+hfd_lipids <- fa_pct |>
+  group_by(tab, label) |>
+  summarise(total_fa_abs     = sum(nmol),
+            dha_abs          = nmol[fa == "22:6 (n-3)"],
+            dha_molpct       = molpct[fa == "22:6 (n-3)"],
+            ara_molpct       = molpct[fa == "20:4 (n-6)"],
+            epa_molpct       = molpct[fa == "20:5 (n-3)"],
+            la_molpct        = molpct[fa == "18:2 (n-6)cc"],
+            oleate_molpct    = molpct[fa == "18:1(n-9)"],
+            palmitate_molpct = molpct[fa == "16:0"],
+            c22_0_abs        = nmol[fa == "22:0"],
+            .groups = "drop") |>
+  left_join(samples, by = c("tab", "label"))
+```
+
+## Quality flags
+
+The flags are for review, not automatic exclusion.
+
+- **DHA near zero:** DHA below 0.05 mol%, more than 10× under any other dam,
+  which suggests a missed peak (33B).
+- **AA missing with high 22:0:** 20:4 (n-6) = 0 together with 22:0 more than
+  10× the median suggests AA was mis-assigned to 22:0 (26B).
+
+```{r flags}
+hfd_lipids <- hfd_lipids |>
+  mutate(qc_flag = case_when(
+    dha_molpct < 0.05 ~ "DHA near zero (missed peak?)",
+    ara_molpct == 0 & c22_0_abs > 10 * median(c22_0_abs) ~
+      "AA = 0 with high 22:0 (peak mis-assigned?)",
+    .default = NA_character_))
+
+hfd_lipids |> filter(!is.na(qc_flag)) |>
+  select(sample_id, group, dha_molpct, ara_molpct, c22_0_abs, qc_flag)
+```
+
+## Write
+
+```{r write}
+out <- hfd_lipids |>
+  transmute(sample_id, group,
+            diet      = str_extract(group, "^[A-Z]+"),
+            treatment = str_extract(group, "[A-Za-z]+$"),
+            batch, has_dam_id, note, qc_flag,
+            total_fat = total_fa_abs,       # nmol FA per 20 µL milk
+            dha_molpct, dha_abs, total_fa_abs,
+            ara_molpct, epa_molpct, la_molpct, oleate_molpct, palmitate_molpct) |>
+  arrange(group, batch, sample_id)
+
+write_csv(out, out_path)
+out
+```
+
+```{r group-means}
+# Quick look: geometric mean DHA mol% by group, with and without flagged dams
+bind_rows(out |> mutate(set = "all"),
+          out |> filter(is.na(qc_flag)) |> mutate(set = "unflagged")) |>
+  group_by(set, group) |>
+  summarise(n = n(), dha_molpct = exp(mean(log(dha_molpct))),
+            total_fa = mean(total_fa_abs), .groups = "drop")
+```

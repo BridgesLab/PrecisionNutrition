@@ -12,6 +12,7 @@ See [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) for the design.
 | `get_geo_data.qmd` | Downloads public data (GEO, plus the TSC milk lipids from TissueSpecificTscKnockouts) and builds gene-level counts and lipid tables in `data/` |
 | `data_check.qmd` | Checks every study's RNA and lipid data; reports PASS / WARN / FAIL / MISSING and a to-do list |
 | `clean_oxtr_lipids.qmd` | Turns the OXTR milk lipidomics workbook into one row per dam (`data/OXTR/lipids.csv`, tracked) |
+| `clean_hfd_lipids.qmd` | Turns the HFD × metformin GC-MS workbook (`data/HFD+Met GCMS.xlsx`) into one row per dam (`data/HFD/lipids.csv`) |
 | `export_oxtr_annotations.qmd` | One-off: exports per-nucleus animal and cell-type labels from the OXTR Seurat object, which GEO lacks |
 | `metadata/` | Tracked sample keys and annotations (GEO accession → mouse ID; OXTR nucleus labels) |
 | `data/studies_manifest.csv` | One row per study: species, sample type, lipid method, file paths |
@@ -22,7 +23,7 @@ See [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) for the design.
 | Study | GEO | Tissue | Lipids |
 |---|---|---|---|
 | TSC (adipocyte *Tsc1* KO) | GSE175620 | mammary gland, bulk | GC-MS, from BridgesLab/TissueSpecificTscKnockouts |
-| HFD × metformin | GSE176118 | mammary gland, bulk | to be supplied |
+| HFD × metformin | GSE176118 | mammary gland, bulk | GC-MS, local workbook → `clean_hfd_lipids.qmd`; dam → library key needed |
 | OXTR (adipocyte *Oxtr* KO) | GSE289680 | mammary gland, snRNA | lipidomics, `clean_oxtr_lipids.qmd`; different dams from the RNA, so group-level only |
 
 ## Running

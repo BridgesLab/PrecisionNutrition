@@ -268,8 +268,18 @@ reports readiness.
 - **Still useful:** the milk collection day.
 
 ### Other studies
-- **HFD × metformin:** RNA is built (GSE176118, 16 samples). Needs milk lipids
-  and a key from libraries (`1422-HS-n`) to mouse IDs.
+- **HFD × metformin:** RNA is built (GSE176118, 16 libraries, 4 per group,
+  PND16). Milk GC-MS for 23 dams over two batches (2017, 2021), cleaned by
+  `clean_hfd_lipids.qmd` into `data/HFD/lipids.csv`.
+  - Geometric mean DHA mol% (unflagged): NCD 0.60 (n = 10), NCD + Met 0.72
+    (3), HFD 0.26 (4), HFD + Met 0.32 (4). HFD lowers DHA mol% about 2.3-fold
+    without lowering total FA.
+  - Flags: 33B has near-zero DHA (missed peak?); 26B has AA = 0 with high 22:0
+    (mis-assigned peak?). Five 2017 samples (`Ctrl 1–4`, `Met 1`) have no dam
+    ID; Ctrl 1 and 2 have HFD-like DHA (0.24, 0.32).
+  - **Needed:** a key from dam IDs (`nnnB`) to libraries (`1422-HS-n`); GEO has
+    no dam IDs, and the numbers do not correspond. Until then HFD can run only
+    as group contrasts.
 - **Body fat:** confirm whether this is the GSE176118 mice, with maternal body
   fat as a covariate.
 - **IMAGE-GDM:** GEO accession for the milk-cell RNA; lipid, plasma and

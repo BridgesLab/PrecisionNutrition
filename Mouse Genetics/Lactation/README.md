@@ -13,6 +13,7 @@ See [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) for the design.
 | `data_check.qmd` | Checks every study's RNA and lipid data; reports PASS / WARN / FAIL / MISSING and a to-do list |
 | `clean_oxtr_lipids.qmd` | Turns the OXTR milk lipidomics workbook into one row per dam (`data/OXTR/lipids.csv`, tracked) |
 | `clean_hfd_lipids.qmd` | Turns the HFD × metformin GC-MS workbook (`data/HFD+Met GCMS.xlsx`) into one row per dam (`data/HFD/lipids.csv`) |
+| `explore_dha_associations.qmd` | Interim mouse analysis: candidate genes, group contrasts, transcriptome screens, cross-model concordance, FATP4 and OXTR lipid-class figures |
 | `export_oxtr_annotations.qmd` | One-off: exports per-nucleus animal and cell-type labels from the OXTR Seurat object, which GEO lacks |
 | `metadata/` | Tracked sample keys and annotations (GEO accession → mouse ID; OXTR nucleus labels) |
 | `data/studies_manifest.csv` | One row per study: species, sample type, lipid method, file paths |

@@ -53,6 +53,9 @@ version is used here for comparability with GC-MS.
   (molecules, nmol/mL)
 - `lpc_dha`: LPC(22:6), the MFSD2A substrate
 - `tg_dha`: summed concentration of TG species containing 22:6
+- `pe_dha`, `lpe_dha`, `dg_dha`: the same for diacyl PE, LPE and DG
+- `total_pc`, `total_lpc`, `total_pe`, `total_lpe`, `total_tg`, `total_dg`:
+  class totals, so each class's DHA can be expressed as a share of the class
 
 ## Setup
 
@@ -144,9 +147,16 @@ class_sums <- long |>
   summarise(
     pc_dha      = sum(conc[class == "PC"  & str_detect(lipid, "22:6")]),
     lpc_dha     = sum(conc[class == "LPC" & str_detect(lipid, "22:6")]),
+    pe_dha      = sum(conc[class == "PE"  & str_detect(lipid, "22:6")]),
+    lpe_dha     = sum(conc[class == "LPE" & str_detect(lipid, "22:6")]),
     tg_dha      = sum(conc[class == "TG"  & str_detect(lipid, "22:6")]),
+    dg_dha      = sum(conc[class == "DG"  & str_detect(lipid, "22:6")]),
     total_pc    = sum(conc[class == "PC"]),
+    total_lpc   = sum(conc[class == "LPC"]),
+    total_pe    = sum(conc[class == "PE"]),
+    total_lpe   = sum(conc[class == "LPE"]),
     total_tg    = sum(conc[class == "TG"]),
+    total_dg    = sum(conc[class == "DG"]),
     total_lipid = sum(conc)
   )
 ```
@@ -170,7 +180,8 @@ oxtr_lipids <- samples |>
             la_molpct         = `18:2`,       # all 18:2 isomers
             oleate_molpct     = `18:1`,       # all 18:1 isomers (n-9 and n-7)
             palmitate_molpct  = `16:0`,
-            pc_dha, lpc_dha, tg_dha, total_pc, total_lipid)
+            pc_dha, lpc_dha, pe_dha, lpe_dha, tg_dha, dg_dha,
+            total_pc, total_lpc, total_pe, total_lpe, total_tg, total_dg, total_lipid)
 
 write_csv(oxtr_lipids, out_path)
 oxtr_lipids

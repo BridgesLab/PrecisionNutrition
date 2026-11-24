@@ -1,0 +1,811 @@
+---
+title: "Milk DHA and mammary expression — first look (mouse)"
+author: "Dave Bridges"
+format:
+  html:
+    toc: true
+    df-print: paged
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Purpose
+
+An interim look at the mouse data that are ready, ahead of the full analysis
+(IMAGE-GDM not yet available). **Exploratory:** small n, bulk tissue not yet
+adjusted for epithelial fraction.
+
+- **Paired (individual-level):** TSC (bulk, GC-MS) and HFD × metformin (bulk,
+  GC-MS), linked through their ID keys.
+- **Group-level only:** OXTR (snRNA epithelial pseudobulk vs milk lipidomics
+  from different dams).
+- **Outcome:** log DHA mol% (primary).
+- **Normalisation:** median-of-ratios effective library sizes, not total counts
+  (see `norm_lib()`; milk-protein transcripts otherwise distort every other gene).
+- **Exclusions:** a QC-flagged milk value is dropped only for the fatty acids
+  its flag affects (`qc_fa`): HFD 33B for DHA, HFD 26B for AA and EPA. The DHA
+  fits are repeated with 33B as a sensitivity analysis. OXTR 546 is excluded.
+- **HFD group contrasts:** labelled dams only (the 2017 `Ctrl 1–4` / `Met 1`
+  samples have no dam ID and are dropped), with milk batch (2017 vs 2021) as a
+  covariate.
+
+## Setup
+
+```{r setup}
+suppressPackageStartupMessages({
+  library(dplyr)
+  library(tidyr)
+  library(readr)
+  library(purrr)
+  library(tibble)
+  library(stringr)
+  library(ggplot2)
+  library(lme4)
+  library(lmerTest)
+  library(broom)
+  library(broom.mixed)
+  library(limma)
+})
+
+out_dir <- "output"
+genes   <- c("Lipg", "Mfsd2a", "Btn1a1", "Pla2g4a", "Slc27a4")   # Pla2g4a, Slc27a4: exploratory, from the screen
+manifest <- read_csv("data/studies_manifest.csv", show_col_types = FALSE)
+
+read_counts <- function(path) {
+  d <- read_csv(path, show_col_types = FALSE)
+  m <- as.matrix(d[, -1]); rownames(m) <- d[[1]]
+  m
+}
+# Effective library sizes from median-of-ratios size factors (as in DESeq2).
+# Milk-protein transcripts are ~60% of bulk mammary libraries, and their share
+# differs between groups; dividing by total counts then shifts every other gene
+# (TSC KO +0.18 log2, HFD -0.15), which can mimic a DHA association.
+norm_lib <- function(m) {
+  ok <- rowSums(m >= 10) == ncol(m)
+  lg <- log(m[ok, , drop = FALSE])
+  sf <- exp(apply(lg - rowMeans(lg), 2, median))
+  sf * exp(mean(log(colSums(m))))
+}
+log_cpm <- function(m) log2(t(t(m + 0.5) / (norm_lib(m) + 1)) * 1e6)
+zs <- function(x) (x - mean(x, na.rm = TRUE)) / sd(x, na.rm = TRUE)
+
+# Blank the fatty acids a QC flag affects (qc_fa, e.g. "ara;epa")
+mask_qc <- function(d) {
+  if (!"qc_fa" %in% names(d)) return(d)
+  for (fa in c("dha", "ara", "epa", "la", "oleate", "palmitate")) {
+    col <- paste0(fa, "_molpct")
+    hit <- str_detect(coalesce(d$qc_fa, ""), paste0("\\b", fa, "\\b"))
+    d[[col]][hit] <- NA
+  }
+  d
+}
+```
+
+## Paired data
+
+```{r paired}
+paired_study <- function(s) {
+  st     <- manifest |> filter(study == s)
+  counts <- read_counts(st$rna_path)
+  key    <- read_csv(st$id_key_path, show_col_types = FALSE,
+                     col_types = cols(.default = col_character()))
+  lip    <- read_csv(st$lipid_path, show_col_types = FALSE) |>
+    mutate(sample_id = as.character(sample_id)) |>
+    inner_join(key |> select(rna_id, lipid_id), by = c("sample_id" = "lipid_id")) |>
+    filter(rna_id %in% colnames(counts))
+  if (!"qc_flag" %in% names(lip)) lip$qc_flag <- NA_character_
+  if (!"qc_fa" %in% names(lip))   lip$qc_fa   <- NA_character_
+  list(counts = counts[, lip$rna_id], lipids = lip |> mutate(study = s))
+}
+
+dat <- map(set_names(c("TSC", "HFD")), paired_study)
+
+expr_long <- imap_dfr(dat, function(d, s) {
+  lc <- log_cpm(d$counts)
+  as_tibble(t(lc[genes, , drop = FALSE]), rownames = "rna_id") |>
+    mutate(study = s)
+})
+
+pdat_all <- map_dfr(dat, "lipids") |>
+  select(study, rna_id, sample_id, group, qc_flag, qc_fa, dha_molpct, total_fa_abs,
+         ara_molpct, epa_molpct, la_molpct, oleate_molpct, palmitate_molpct) |>
+  left_join(expr_long, by = c("study", "rna_id"))
+pdat <- mask_qc(pdat_all)       # flagged values blanked
+
+count(pdat, study, group, dha_usable = !is.na(dha_molpct))
+```
+
+## Candidate genes: per study and pooled
+
+Expression and log DHA mol% are z-scored within study, so slopes are
+correlations on a common scale.
+
+```{r candidate-fits}
+fit_set <- function(d, label) {
+  d <- d |> filter(!is.na(dha_molpct)) |> group_by(study) |>
+    mutate(y = zs(log(dha_molpct)), across(all_of(genes), zs, .names = "z_{.col}")) |>
+    ungroup()
+  per_study <- map_dfr(genes, function(g) {
+    d |> group_by(study) |>
+      group_modify(~ tidy(cor.test(.x[[paste0("z_", g)]], .x$y))) |>
+      ungroup() |> mutate(gene = g, model = "per study", n = NA_integer_) |>
+      left_join(count(d, study, name = "n_s"), by = "study")
+  })
+  pooled <- map_dfr(genes, function(g) {
+    f <- reformulate(c(paste0("z_", g), "study"), "y")
+    tidy(lm(f, d), conf.int = TRUE) |> filter(term == paste0("z_", g)) |>
+      mutate(gene = g, study = "pooled (common slope)", n_s = nrow(d))
+  })
+  within <- map_dfr(genes, function(g) {
+    f <- reformulate(c(paste0("z_", g), "study:group"), "y")
+    tidy(lm(f, d), conf.int = TRUE) |> filter(term == paste0("z_", g)) |>
+      mutate(gene = g, study = "pooled, within group", n_s = nrow(d))
+  })
+  bind_rows(per_study |> select(gene, study, n = n_s, estimate, conf.low, conf.high, p.value),
+            pooled    |> select(gene, study, n = n_s, estimate, conf.low, conf.high, p.value),
+            within    |> select(gene, study, n = n_s, estimate, conf.low, conf.high, p.value)) |>
+    mutate(set = label)
+}
+
+cand <- bind_rows(
+  fit_set(pdat,     "primary (flagged DHA dropped)"),
+  fit_set(pdat_all, "sensitivity (all paired)")
+) |> arrange(set, gene, study)
+
+write_csv(cand, file.path(out_dir, "explore_candidate_fits.csv"))
+cand |> mutate(across(where(is.numeric), \(x) signif(x, 2)))
+```
+
+```{r candidate-plot, fig.width=13, fig.height=5}
+pdat |>
+  filter(!is.na(dha_molpct)) |>
+  pivot_longer(all_of(genes), names_to = "gene", values_to = "log2cpm") |>
+  ggplot(aes(log2cpm, dha_molpct, colour = group)) +
+  geom_point(size = 2) +
+  geom_smooth(aes(group = 1), method = "lm", se = FALSE, colour = "grey40",
+              linewidth = 0.5) +
+  scale_y_log10() +
+  facet_wrap(study ~ gene, scales = "free", nrow = 2) +
+  labs(x = "log2 CPM (bulk tissue)", y = "Milk DHA (mol%, log scale)", colour = NULL) +
+  theme_minimal(base_size = 10)
+```
+
+## Specificity: other fatty acids
+
+```{r specificity}
+fa_cols <- c(DHA = "dha_molpct", EPA = "epa_molpct", AA = "ara_molpct",
+             LA = "la_molpct", oleate = "oleate_molpct", palmitate = "palmitate_molpct",
+             `total FA` = "total_fa_abs")
+
+spec <- pdat |>
+  group_by(study) |>
+  mutate(across(all_of(genes), zs),
+         across(all_of(unname(fa_cols)), \(x) zs(log(pmax(x, 1e-3))))) |>
+  ungroup()
+
+spec_fit <- expand_grid(gene = genes, fa = names(fa_cols)) |>
+  pmap_dfr(function(gene, fa) {
+    f <- reformulate(c(gene, "study"), fa_cols[[fa]])
+    tidy(lm(f, spec), conf.int = TRUE) |> filter(term == gene) |>
+      mutate(gene = gene, fa = fa)
+  }) |>
+  select(gene, fa, estimate, conf.low, conf.high, p.value)
+
+write_csv(spec_fit, file.path(out_dir, "explore_specificity.csv"))
+spec_fit |> mutate(across(where(is.numeric), \(x) signif(x, 2)))
+```
+
+## Group contrasts (all three studies)
+
+Each perturbation: gene log2 fold change (epithelial pseudobulk for OXTR, bulk
+for TSC/HFD; all RNA samples) and DHA log ratio (all usable milk samples). For
+HFD the DHA effects come from one model over the labelled dams,
+`log(DHA) ~ group + batch`, so all four groups inform the residual variance
+and the 2017/2021 batch difference is removed.
+
+```{r contrasts}
+contrast_one <- function(study, counts, rna_grp, lip, ref, trt) {
+  lc <- log_cpm(counts)
+  g  <- map_dfr(genes, function(gn) {
+    a <- lc[gn, rna_grp$rna_id[rna_grp$group == trt]]
+    b <- lc[gn, rna_grp$rna_id[rna_grp$group == ref]]
+    tt <- t.test(a, b)
+    tibble(gene = gn, lfc = unname(diff(rev(tt$estimate))),
+           lfc_se = unname(tt$stderr), lfc_p = tt$p.value)
+  })
+  la <- log(lip$dha_molpct[lip$group == trt]); lb <- log(lip$dha_molpct[lip$group == ref])
+  tt <- t.test(la, lb)
+  g |> mutate(study = study, contrast = paste(trt, "vs", ref),
+              dha_lr = unname(diff(rev(tt$estimate))), dha_se = unname(tt$stderr),
+              dha_p = tt$p.value)
+}
+
+# TSC
+tsc_s  <- read_csv("metadata/TSC_samples.csv", show_col_types = FALSE)
+tsc_l  <- read_csv("data/TSC/lipids.csv", show_col_types = FALSE)
+tsc_ct <- contrast_one("TSC", read_counts("data/TSC/rna_counts.csv"),
+                       tsc_s |> transmute(rna_id = gsm, group = genotype),
+                       tsc_l, "WT", "KO")
+
+# HFD: diet and metformin contrasts within the 2 x 2
+hfd_s  <- read_csv("metadata/HFD_samples.csv", show_col_types = FALSE) |>
+  transmute(rna_id = gsm, group)
+hfd_l  <- read_csv("data/HFD/lipids.csv", show_col_types = FALSE) |>
+  mask_qc() |>
+  filter(has_dam_id, !is.na(dha_molpct))
+hfd_c  <- read_counts("data/HFD/rna_counts.csv")
+count(hfd_l, batch, group)
+
+hfd_pairs <- tribble(
+  ~ref,          ~trt,
+  "NCD_Control", "HFD_Control",
+  "NCD_Control", "NCD_Metformin",
+  "HFD_Control", "HFD_Metformin")
+
+# DHA effects: one linear model, with and without milk batch
+hfd_dha <- function(f) {
+  m <- lm(f, hfd_l |> mutate(group = factor(group)))
+  b <- coef(m); V <- vcov(m)
+  pmap_dfr(hfd_pairs, function(ref, trt) {
+    w <- setNames(numeric(length(b)), names(b))
+    for (g in c(trt, ref)) {
+      nm <- paste0("group", g)
+      if (nm %in% names(w)) w[nm] <- w[nm] + if (g == trt) 1 else -1
+    }
+    est <- sum(w * b); se <- sqrt(drop(t(w) %*% V %*% w))
+    tibble(contrast = paste(trt, "vs", ref), dha_lr = est, dha_se = se,
+           dha_p = 2 * pt(-abs(est / se), df.residual(m)))
+  })
+}
+hfd_dha_batch   <- hfd_dha(log(dha_molpct) ~ group + batch)
+hfd_dha_nobatch <- hfd_dha(log(dha_molpct) ~ group)
+bind_rows(hfd_dha_batch |> mutate(model = "group + batch"),
+          hfd_dha_nobatch |> mutate(model = "group only")) |>
+  mutate(across(where(is.numeric), \(x) signif(x, 2)))
+
+hfd_ct <- pmap_dfr(hfd_pairs, \(ref, trt) contrast_one("HFD", hfd_c, hfd_s, hfd_l, ref, trt)) |>
+  select(-dha_lr, -dha_se, -dha_p) |>
+  left_join(hfd_dha_batch, by = "contrast")
+
+# OXTR
+ox_s  <- read_csv("metadata/OXTR_samples.csv", show_col_types = FALSE)
+ox_l  <- read_csv("data/OXTR/lipids.csv", show_col_types = FALSE) |> filter(!excluded_upstream)
+ox_ct <- contrast_one("OXTR", read_counts("data/OXTR/rna_counts_epithelial.csv"),
+                      ox_s, ox_l, "flox", "KO")
+
+contrasts <- bind_rows(tsc_ct, hfd_ct, ox_ct)
+write_csv(contrasts, file.path(out_dir, "explore_contrasts.csv"))
+contrasts |> select(study, contrast, gene, lfc, lfc_p, dha_lr, dha_p) |>
+  mutate(across(where(is.numeric), \(x) signif(x, 2)))
+```
+
+```{r contrast-plot, fig.width=14, fig.height=4}
+short_lab <- c("KO vs WT" = "TSC KO", "KO vs flox" = "OXTR KO",
+               "HFD_Control vs NCD_Control" = "HFD",
+               "NCD_Metformin vs NCD_Control" = "Met (NCD)",
+               "HFD_Metformin vs HFD_Control" = "Met (HFD)")
+ggplot(contrasts, aes(lfc, dha_lr, label = short_lab[contrast])) +
+  geom_hline(yintercept = 0, colour = "grey80") +
+  geom_vline(xintercept = 0, colour = "grey80") +
+  geom_errorbar(aes(ymin = dha_lr - dha_se, ymax = dha_lr + dha_se), width = 0, colour = "grey60") +
+  geom_errorbarh(aes(xmin = lfc - lfc_se, xmax = lfc + lfc_se), height = 0, colour = "grey60") +
+  geom_point(aes(colour = study, shape = study), size = 2.8) +
+  ggrepel::geom_text_repel(size = 2.8, colour = "grey30", min.segment.length = 0) +
+  facet_wrap(~ gene, scales = "free_x", nrow = 1) +
+  scale_colour_manual(values = c(TSC = "#2a78d6", HFD = "#eb6834", OXTR = "#1baf7a")) +
+  scale_shape_manual(values = c(TSC = 16, HFD = 17, OXTR = 15)) +
+  labs(x = "Gene log2 fold change", y = "DHA mol% log ratio", colour = NULL, shape = NULL) +
+  theme_minimal(base_size = 10)
+```
+
+## Transcriptome-wide screen (paired TSC + HFD)
+
+Which genes track milk DHA across dams? limma-voom with a study term and
+within-study z-scored log DHA mol%. With ~20 dams this is hypothesis-generating.
+
+```{r screen}
+pd <- pdat |> filter(is.na(qc_flag)) |>
+  group_by(study) |> mutate(y = zs(log(dha_molpct))) |> ungroup()
+
+common <- Reduce(intersect, map(dat, \(d) rownames(d$counts)))
+cnt <- cbind(dat$TSC$counts[common, ], dat$HFD$counts[common, ])[, pd$rna_id]
+cnt <- rowsum(cnt, rownames(cnt))
+
+keep <- rowSums(log_cpm(cnt) > 1) >= 0.5 * ncol(cnt)
+design <- model.matrix(~ study + y, pd)
+lib_cnt <- norm_lib(cnt)
+v   <- voom(cnt[keep, ], design, lib.size = lib_cnt)
+fit <- eBayes(lmFit(v, design))
+screen <- topTable(fit, coef = "y", number = Inf) |>
+  rownames_to_column("gene") |> as_tibble()
+
+write_csv(screen, file.path(out_dir, "explore_dha_screen.csv"))
+c(genes_tested = nrow(screen), fdr_05 = sum(screen$adj.P.Val < 0.05),
+  fdr_10 = sum(screen$adj.P.Val < 0.10))
+screen |> mutate(rank = row_number()) |> filter(gene %in% genes) |>
+  select(gene, rank, logFC, P.Value, adj.P.Val)
+head(screen, 25) |> select(gene, logFC, AveExpr, P.Value, adj.P.Val)
+```
+
+Checks: does the pooled screen hold within group and within each study, and do
+its hits track milk-protein content (composition) rather than DHA? (Before
+switching to median-of-ratios normalisation this screen gave 534 up / 2 down
+hits, an artefact of milk-protein share differing between groups.)
+
+```{r screen-checks}
+# Same screen within group (one intercept per study x group)
+pd$sg  <- factor(paste(pd$study, pd$group))
+d_wg   <- model.matrix(~ 0 + sg + y, pd)
+fit_wg <- eBayes(lmFit(voom(cnt[keep, ], d_wg, lib.size = lib_cnt), d_wg))
+screen_wg <- topTable(fit_wg, coef = "y", number = Inf) |> rownames_to_column("gene")
+
+# Each study on its own
+per_study_fdr <- map_int(c("TSC", "HFD"), function(s) {
+  p  <- pd |> filter(study == s)
+  dd <- model.matrix(~ y, p)
+  tt <- topTable(eBayes(lmFit(voom(cnt[keep, p$rna_id], dd, lib.size = lib_cnt[p$rna_id]), dd)),
+                 coef = "y", number = Inf)
+  sum(tt$adj.P.Val < 0.05)
+}) |> set_names(c("TSC", "HFD"))
+
+c(pooled_up   = sum(screen$adj.P.Val < 0.05 & screen$logFC > 0),
+  pooled_down = sum(screen$adj.P.Val < 0.05 & screen$logFC < 0),
+  within_group = sum(screen_wg$adj.P.Val < 0.05),
+  per_study_fdr)
+
+# Composition: score of the pooled hits vs milk-protein and cell-type markers
+lc  <- log_cpm(cnt)[, pd$rna_id]
+zst <- \(x) ave(x, pd$study, FUN = zs)
+hit_score <- colMeans(t(scale(t(lc[screen$gene[screen$adj.P.Val < 0.05], ]))))
+markers <- c("Wap", "Csn2", "Krt8", "Epcam", "Adipoq", "Pecam1", "Ptprc")
+tibble(marker = markers,
+       r_with_DHA = map_dbl(markers, \(g) cor(zst(lc[g, ]), pd$y)),
+       r_with_hit_score = map_dbl(markers, \(g) cor(zst(lc[g, ]), hit_score)))
+tapply(hit_score, pd$sg, mean)
+```
+
+```{r screen-pathways}
+# Candidate uptake / transport / DHA-handling genes, for context
+lipid_set <- c("Lipg", "Lpl", "Cd36", "Mfsd2a", "Fabp3", "Fabp4", "Fabp5", "Gpihbp1",
+               "Slc27a1", "Slc27a4", "Acsl6", "Acsl1", "Lpcat3", "Lpcat1", "Pla2g4a",
+               "Pla2g2e", "Pla2g5", "Btn1a1", "Xdh", "Plin2", "Fads1", "Fads2", "Elovl2",
+               "Elovl5", "Scd1", "Fasn", "Srebf1", "Thrsp")
+screen |> mutate(rank = row_number()) |> filter(gene %in% lipid_set) |>
+  select(gene, rank, logFC, P.Value, adj.P.Val)
+```
+
+## Nominating *Slc27a4* (FATP4), with *Mfsd2a* for comparison
+
+Four views, each showing *Slc27a4* next to *Mfsd2a*, the gene we started with:
+
+1. **Screen:** does the gene's DHA association survive adjusting for group?
+2. **Dam level:** within-group expression vs within-group DHA.
+3. **Specificity:** which milk fatty acids does it track within groups?
+4. **Cell type:** is it expressed in milk-secreting epithelium (OXTR snRNA)?
+
+*Slc27a4* was first nominated under total-count normalisation, where its
+group-level agreement with DHA (TSC up, HFD down) turned out to be the
+milk-protein composition artefact. After correcting normalisation it has no
+group-level signal and only a modest dam-level one (within group r ≈ 0.5,
+p ≈ 0.05), tracking long-chain PUFA generally rather than DHA alone. It is kept
+here as a weak candidate for testing, not a finding.
+
+```{r nom-setup}
+nom_genes <- c("Slc27a4", "Mfsd2a")
+nom_lab   <- c(Slc27a4 = "Slc27a4 (FATP4)", Mfsd2a = "Mfsd2a")
+nom_fac   <- \(g) factor(g, levels = nom_genes, labels = nom_lab[nom_genes])
+study_col <- c(TSC = "#2a78d6", HFD = "#eb6834")   # validated pair (light surface)
+ink <- "#0b0b0b"; ink2 <- "#52514e"; muted <- "#b9b8b3"
+
+theme_nom <- theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major = element_line(colour = "#ecebe8", linewidth = 0.3),
+        strip.text = element_text(face = "bold", colour = ink, hjust = 0),
+        axis.text = element_text(colour = ink2), axis.title = element_text(colour = ink2),
+        plot.title = element_text(colour = ink, face = "bold"),
+        plot.subtitle = element_text(colour = ink2),
+        plot.background = element_rect(fill = "#fcfcfb", colour = NA))
+```
+
+```{r nom-screen, fig.width=8, fig.height=6}
+both <- screen |>
+  select(gene, pooled = t) |>
+  inner_join(screen_wg |> select(gene, within = t, within_p = P.Value), by = "gene")
+
+callouts <- c(nom_genes, "Pla2g4a", "Abca1", "Lipg", "Limd1")
+ggplot(both, aes(pooled, within)) +
+  geom_hline(yintercept = 0, colour = muted, linewidth = 0.3) +
+  geom_vline(xintercept = 0, colour = muted, linewidth = 0.3) +
+  geom_abline(slope = 1, intercept = 0, colour = muted, linewidth = 0.3, linetype = 2) +
+  geom_point(colour = "#d9d8d3", size = 0.6) +
+  geom_point(data = filter(both, gene %in% callouts),
+             aes(colour = gene %in% nom_genes), size = 2.6) +
+  ggrepel::geom_text_repel(data = filter(both, gene %in% callouts),
+                           aes(label = gene, fontface = ifelse(gene %in% nom_genes, "bold", "plain")),
+                           size = 3.3, colour = ink, min.segment.length = 0, box.padding = 0.5) +
+  scale_colour_manual(values = c(`TRUE` = ink, `FALSE` = ink2), guide = "none") +
+  labs(x = "Pooled association with milk DHA (moderated t)",
+       y = "Within-group association (moderated t)",
+       title = "Which DHA associations survive adjusting for group?",
+       subtitle = "Each grey point is a gene (TSC + HFD paired dams). Dashed line: equal t.") +
+  theme_nom
+```
+
+```{r nom-dam-level, fig.width=9, fig.height=4.2}
+# Within-group residuals: expression and log DHA, each centred on its study x group mean
+# Groups with a single paired dam carry no within-group information and are dropped
+multi <- pd$sg %in% names(which(table(pd$sg) > 1))
+lc_all <- log_cpm(cnt)[, pd$rna_id[multi]]
+sg_m   <- droplevels(pd$sg[multi])
+resid_sg <- \(v) residuals(lm(v ~ sg_m))
+dam <- map_dfr(nom_genes, \(g) tibble(gene = g, study = pd$study[multi],
+                                      x = resid_sg(lc_all[g, ]),
+                                      y = resid_sg(log(pd$dha_molpct[multi])))) |>
+  mutate(gene = nom_fac(gene))
+dam_r <- dam |> group_by(gene) |>
+  summarise(r = cor(x, y), p = cor.test(x, y)$p.value, .groups = "drop") |>
+  mutate(label = sprintf("r = %.2f, p = %s", r, signif(p, 2)))
+
+ggplot(dam, aes(x, y)) +
+  geom_hline(yintercept = 0, colour = muted, linewidth = 0.3) +
+  geom_vline(xintercept = 0, colour = muted, linewidth = 0.3) +
+  geom_smooth(method = "lm", se = TRUE, colour = ink2, fill = "#ecebe8", linewidth = 0.6) +
+  geom_point(aes(colour = study, shape = study), size = 2.8, stroke = 0.8) +
+  geom_text(data = dam_r, aes(label = label), x = -Inf, y = Inf, hjust = -0.08, vjust = 1.5,
+            size = 3.4, colour = ink) +
+  facet_wrap(~ gene, scales = "free_x") +
+  scale_colour_manual(values = study_col) +
+  scale_shape_manual(values = c(TSC = 16, HFD = 17)) +
+  labs(x = "Expression vs group mean (log2 CPM)",
+       y = "Milk DHA vs group mean (log mol%)", colour = "Study", shape = "Study",
+       title = "Dam-to-dam: a modest FATP4–DHA association; none for Mfsd2a",
+       subtitle = sprintf("Both axes centred within study × group (n = %d dams in groups with ≥ 2 paired dams)", sum(multi))) +
+  theme_nom + theme(legend.position = "top", legend.justification = "left")
+```
+
+```{r nom-specificity, fig.width=9, fig.height=4}
+fa_nom <- c(DHA = "dha_molpct", EPA = "epa_molpct", AA = "ara_molpct", LA = "la_molpct",
+            Oleate = "oleate_molpct", Palmitate = "palmitate_molpct", `Total FA` = "total_fa_abs")
+spec_dat <- pdat |> mutate(sg = paste(study, group)) |>   # expression columns are log2 CPM
+  group_by(sg) |> filter(n() > 1) |> ungroup()
+
+spec_nom <- expand_grid(gene = nom_genes, fa = names(fa_nom)) |>
+  pmap_dfr(function(gene, fa) {
+    yv <- log(spec_dat[[fa_nom[[fa]]]]); ok <- is.finite(yv)   # drops non-detects (0)
+    xr <- residuals(lm(spec_dat[[gene]][ok] ~ spec_dat$sg[ok]))
+    yr <- residuals(lm(yv[ok] ~ spec_dat$sg[ok]))
+    ct <- cor.test(xr, yr)
+    tibble(gene, fa, r = unname(ct$estimate), lo = ct$conf.int[1], hi = ct$conf.int[2])
+  }) |>
+  mutate(fa = factor(fa, levels = rev(names(fa_nom))), is_dha = fa == "DHA",
+         gene = nom_fac(gene))
+
+ggplot(spec_nom, aes(r, fa)) +
+  geom_vline(xintercept = 0, colour = muted, linewidth = 0.4) +
+  geom_linerange(aes(xmin = lo, xmax = hi, colour = is_dha), linewidth = 0.8) +
+  geom_point(aes(colour = is_dha), size = 2.8) +
+  facet_wrap(~ gene) +
+  scale_colour_manual(values = c(`TRUE` = ink, `FALSE` = muted), guide = "none") +
+  scale_x_continuous(limits = c(-1, 1)) +
+  labs(x = "Within-group correlation with milk fatty acid (95% CI)", y = NULL,
+       title = "Within groups, FATP4 tracks long-chain PUFA, not DHA alone",
+       subtitle = "Paired TSC + HFD dams; expression and log fatty acid centred within study × group.\nMfsd2a tracks none of the PUFA (its oleate link is negative). Non-detects (0) dropped.") +
+  theme_nom
+```
+
+```{r nom-celltype, fig.width=9, fig.height=4}
+# OXTR snRNA: share of nuclei with >= 1 count, by compartment
+geo_files <- list.files("data/geo/GSE289680", full.names = TRUE, recursive = TRUE)
+sn_feat <- read_tsv(grep("features\\.tsv\\.gz$", geo_files, value = TRUE),
+                    col_names = c("id", "symbol", "type"), show_col_types = FALSE)
+sn_bc   <- read_lines(grep("barcodes\\.tsv\\.gz$", geo_files, value = TRUE))
+sn_mat  <- Matrix::readMM(gzfile(grep("matrix\\.mtx\\.gz$", geo_files, value = TRUE)))
+dimnames(sn_mat) <- list(sn_feat$symbol, sn_bc)
+sn_annot <- read_csv("metadata/OXTR_cell_annotations.csv.gz", show_col_types = FALSE)
+
+celltype <- map_dfr(nom_genes, function(g) {
+  hit <- sn_mat[match(g, rownames(sn_mat)), sn_annot$barcode] > 0
+  sn_annot |> mutate(hit = as.logical(hit)) |>
+    group_by(compartment) |>
+    summarise(n = n(), pct = 100 * mean(hit), .groups = "drop") |>
+    mutate(gene = g)
+}) |>
+  filter(n >= 50) |>                        # drop pericytes (22 nuclei)
+  mutate(compartment = reorder(compartment, pct * (gene == "Slc27a4")),
+         is_epi = compartment == "Epithelial", gene = nom_fac(gene))
+
+ggplot(celltype, aes(pct, compartment)) +
+  geom_col(aes(fill = is_epi), width = 0.7) +
+  geom_text(aes(label = sprintf("%.1f%%", pct)), hjust = -0.15, size = 3.2, colour = ink2) +
+  facet_wrap(~ gene) +
+  scale_fill_manual(values = c(`TRUE` = "#2a78d6", `FALSE` = "#c9d9ef"), guide = "none") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.25))) +
+  labs(x = "Nuclei with ≥ 1 count (%)", y = NULL,
+       title = "Both genes are enriched in luminal epithelium; Mfsd2a more so",
+       subtitle = "OXTR snRNA (8 dams, 11,067 nuclei); compartments with ≥ 50 nuclei") +
+  theme_nom
+```
+
+## OXTR at group level
+
+OXTR milk and RNA come from different dams, so OXTR cannot enter the dam-level
+figures above. These two figures use it at the group level (KO vs flox, mouse
+546 excluded): which milk lipids change, and whether the uptake genes change
+with them.
+
+```{r oxtr-setup}
+ox_lip <- read_csv("data/OXTR/lipids.csv", show_col_types = FALSE) |>
+  filter(!excluded_upstream) |>
+  mutate(group = factor(group, levels = c("flox", "KO")))
+
+# KO vs flox on the log2 scale (Welch t on log2 values), with 95% CI
+ko_vs_flox <- function(v, grp) {
+  tt <- t.test(log2(v[grp == "KO"]), log2(v[grp == "flox"]))
+  tibble(lfc = unname(diff(rev(tt$estimate))), lo = tt$conf.int[1],
+         hi = tt$conf.int[2], p = tt$p.value)
+}
+```
+
+```{r oxtr-profile, fig.width=9, fig.height=4.6}
+fa_ox <- c(DHA = "dha_molpct", EPA = "epa_molpct", AA = "ara_molpct",
+           LA = "la_molpct", Oleate = "oleate_molpct", Palmitate = "palmitate_molpct",
+           `Total FA (nmol/mL)` = "total_fa_abs")
+ox_fa <- imap_dfr(fa_ox, \(col, nm) ko_vs_flox(ox_lip[[col]], ox_lip$group) |>
+                    mutate(item = nm, panel = "Milk fatty acids (mol%)"))
+
+ox_rna  <- read_counts("data/OXTR/rna_counts_epithelial.csv")
+ox_grp  <- read_csv("metadata/OXTR_samples.csv", show_col_types = FALSE)
+ox_lcpm <- log_cpm(ox_rna)[, ox_grp$rna_id]
+ox_gene <- map_dfr(c("Slc27a4", "Mfsd2a", "Lipg", "Pla2g4a", "Btn1a1"), function(g) {
+  tt <- t.test(ox_lcpm[g, ox_grp$group == "KO"], ox_lcpm[g, ox_grp$group == "flox"])
+  tibble(item = g, lfc = unname(diff(rev(tt$estimate))), lo = tt$conf.int[1],
+         hi = tt$conf.int[2], p = tt$p.value, panel = "Epithelial expression (log2 CPM)")
+})
+
+ox_prof <- bind_rows(ox_fa, ox_gene) |>
+  mutate(item  = factor(item, levels = rev(c(names(fa_ox), ox_gene$item))),
+         panel = factor(panel, levels = c("Milk fatty acids (mol%)", "Epithelial expression (log2 CPM)")),
+         focus = item %in% c("DHA", "Slc27a4", "Mfsd2a"),
+         label = sprintf("%+.2f  p = %s", lfc, signif(p, 2)))
+
+ggplot(ox_prof, aes(lfc, item)) +
+  geom_vline(xintercept = 0, colour = muted, linewidth = 0.4) +
+  geom_linerange(aes(xmin = lo, xmax = hi, colour = focus), linewidth = 0.8) +
+  geom_point(aes(colour = focus), size = 2.8) +
+  geom_text(aes(x = Inf, label = label), hjust = 1.05, size = 3, colour = ink2) +
+  facet_wrap(~ panel, scales = "free_y", ncol = 1) +
+  scale_colour_manual(values = c(`TRUE` = ink, `FALSE` = "#8f8e89"), guide = "none") +
+  scale_x_continuous(expand = expansion(mult = c(0.05, 0.45))) +
+  labs(x = "OXTR KO vs flox (log2 fold change, 95% CI)", y = NULL,
+       title = "OXTR KO: milk DHA and AA rise; uptake-gene expression does not",
+       subtitle = "Milk: 5 KO vs 6 flox dams. RNA: 4 KO vs 4 flox (different dams)") +
+  theme_nom + theme(strip.text = element_text(face = "bold", hjust = 0))
+```
+
+**LPC-DHA**, MFSD2A's main substrate, is at the detection limit in this panel.
+It is detected in only 3 of 6 flox and 3 of 5 KO dams, at 0.005–0.09 nmol/mL, so
+it is reported as detection counts, not plotted. **LPE-DHA**, the other lyso-DHA
+species (also an MFSD2A substrate, with lower affinity), is detected in every
+dam and is plotted instead.
+
+```{r oxtr-lpc-detect}
+ox_lip |> group_by(group) |>
+  summarise(n = n(), lpc_dha_detected = sum(lpc_dha > 0),
+            lpc_dha_max = max(lpc_dha), .groups = "drop")
+```
+
+```{r oxtr-classes, fig.width=10, fig.height=6}
+cls <- tribble(
+  ~class, ~dha_col,  ~total_col,
+  "LPE",  "lpe_dha", "total_lpe",
+  "PC",   "pc_dha",  "total_pc",
+  "PE",   "pe_dha",  "total_pe",
+  "TG",   "tg_dha",  "total_tg")
+
+ox_cls <- pmap_dfr(cls, function(class, dha_col, total_col) {
+  bind_rows(
+    tibble(class, measure = "DHA species (nmol/mL)", group = ox_lip$group,
+           value = ox_lip[[dha_col]]),
+    tibble(class, measure = "DHA species, % of class", group = ox_lip$group,
+           value = 100 * ox_lip[[dha_col]] / ox_lip[[total_col]]))
+}) |>
+  mutate(class = factor(paste0(class, "-DHA"), levels = paste0(cls$class, "-DHA")))
+
+ox_cls_fc <- ox_cls |>
+  group_by(class, measure) |>
+  summarise(ko_vs_flox(value, group), top = max(value), .groups = "drop") |>
+  mutate(label = sprintf("×%.1f, p = %s", 2^lfc, signif(p, 2)))
+
+ggplot(ox_cls, aes(group, value)) +
+  stat_summary(fun = \(x) exp(mean(log(x))), geom = "crossbar", width = 0.5,
+               colour = ink, linewidth = 0.3) +
+  geom_point(aes(colour = group), size = 2.4,
+             position = position_jitter(width = 0.08, height = 0, seed = 1)) +
+  geom_text(data = ox_cls_fc, aes(x = 1.5, y = top * 1.6, label = label),
+            size = 3, colour = ink) +
+  facet_grid(measure ~ class, scales = "free_y", switch = "y") +
+  scale_y_log10(expand = expansion(mult = c(0.08, 0.25))) +
+  scale_colour_manual(values = c(flox = "#8f8e89", KO = "#1baf7a"), guide = "none") +
+  labs(x = NULL, y = NULL,
+       title = "OXTR KO: DHA holds steady in lyso- and phospholipids while their totals fall",
+       subtitle = "Per dam, log scale; bar = geometric mean. Top: absolute; bottom: DHA species as a share of the class") +
+  theme_nom + theme(strip.placement = "outside", strip.text.y = element_text(hjust = 0.5))
+```
+
+## Cross-model concordance screen (TSC, OXTR, HFD)
+
+**Hypothesis:** the most general DHA association is one that holds across
+models. A gene qualifies if it moves *with* milk DHA in every perturbation that
+changes DHA: up in TSC KO and OXTR KO (DHA ↑), down with HFD (DHA ↓).
+
+- **Stage 1, group level (nomination):** limma-voom contrasts within each
+  study, using all RNA samples (TSC bulk 11, OXTR epithelial pseudobulk 8, HFD
+  bulk 16). Each moderated t becomes a z, signed so that positive = moves with
+  DHA, and the three are combined by Stouffer's method.
+- **Patterns, not just hits:** a gene that agrees in two models and diverges in
+  the third is labelled by its outlier (e.g. "all but HFD"), because which
+  model breaks may be informative.
+- **Negative control:** metformin barely changes DHA, so a nominated gene that
+  also moves strongly with metformin is flagged.
+- **Stage 2, dam level:** the within-group association in TSC + HFD paired dams
+  (the `screen_wg` fit above). It shares samples with stage 1, so it is not
+  independent confirmation; it asks a different question (dam to dam vs group
+  to group).
+- **Composition flag:** within-study correlation with *Wap* across paired dams.
+
+All of this is ecological and exploratory: it nominates genes for testing in
+IMAGE-GDM and the ATGL/WFD qPCR cohort.
+
+```{r concord-stage1}
+t_to_z <- \(t, p) sign(t) * qnorm(p / 2, lower.tail = FALSE)
+
+group_screen <- function(counts, grp, contrasts) {
+  grp    <- grp[match(colnames(counts), grp$rna_id), ]
+  keep_g <- rowSums(log_cpm(counts) > 1) >= 0.5 * ncol(counts)
+  f      <- factor(grp$group)
+  design <- model.matrix(~ 0 + f); colnames(design) <- levels(f)
+  fit    <- lmFit(voom(counts[keep_g, ], design, lib.size = norm_lib(counts)), design)
+  cm     <- makeContrasts(contrasts = unname(contrasts), levels = design)
+  fit2   <- eBayes(contrasts.fit(fit, cm))
+  map_dfr(seq_along(contrasts), function(i) {
+    topTable(fit2, coef = i, number = Inf, sort.by = "none") |>
+      rownames_to_column("gene") |>
+      transmute(gene, contrast = names(contrasts)[i], lfc = logFC, z = t_to_z(t, P.Value))
+  })
+}
+
+tsc_cnt <- read_counts("data/TSC/rna_counts.csv")
+hfd_cnt <- read_counts("data/HFD/rna_counts.csv")
+oxt_cnt <- read_counts("data/OXTR/rna_counts_epithelial.csv")
+tsc_cnt <- rowsum(tsc_cnt, rownames(tsc_cnt))
+
+gs <- bind_rows(
+  group_screen(tsc_cnt, tsc_s |> transmute(rna_id = gsm, group = genotype),
+               c(TSC = "KO - WT")),
+  group_screen(oxt_cnt, ox_s |> select(rna_id, group),
+               c(OXTR = "KO - flox")),
+  group_screen(hfd_cnt, hfd_s,
+               c(HFD = "HFD_Control - NCD_Control",
+                 Met_NCD = "NCD_Metformin - NCD_Control",
+                 Met_HFD = "HFD_Metformin - HFD_Control"))
+)
+
+# Direction of the milk DHA change in each model (from the contrasts above)
+dha_dir <- c(TSC = 1, OXTR = 1, HFD = -1)
+
+conc <- gs |>
+  select(gene, contrast, z) |>
+  pivot_wider(names_from = contrast, values_from = z) |>
+  filter(!is.na(TSC), !is.na(OXTR), !is.na(HFD)) |>          # expressed in all three
+  mutate(a_TSC = TSC * dha_dir["TSC"], a_OXTR = OXTR * dha_dir["OXTR"],
+         a_HFD = HFD * dha_dir["HFD"],
+         stouffer = (a_TSC + a_OXTR + a_HFD) / sqrt(3),
+         p = 2 * pnorm(-abs(stouffer)),
+         fdr = p.adjust(p, "BH"),
+         n_agree = (sign(a_TSC) == sign(stouffer)) + (sign(a_OXTR) == sign(stouffer)) +
+                   (sign(a_HFD) == sign(stouffer)),
+         pattern = case_when(
+           n_agree == 3 ~ "all three",
+           sign(a_TSC)  != sign(stouffer) ~ "all but TSC",
+           sign(a_OXTR) != sign(stouffer) ~ "all but OXTR",
+           sign(a_HFD)  != sign(stouffer) ~ "all but HFD"),
+         direction = if_else(stouffer > 0, "with DHA", "against DHA"),
+         met_flag = pmax(abs(Met_NCD), abs(Met_HFD), na.rm = TRUE) > 3)
+
+c(genes = nrow(conc),
+  fdr_05 = sum(conc$fdr < 0.05),
+  fdr_05_all_three = sum(conc$fdr < 0.05 & conc$n_agree == 3))
+count(filter(conc, fdr < 0.05), direction, pattern)
+```
+
+```{r concord-stage2}
+# Stage 2 (dam level, TSC + HFD within group) and composition flag
+lc_pd   <- log_cpm(cnt)[, pd$rna_id]
+wap_z   <- ave(lc_pd["Wap", ], pd$study, FUN = zs)
+r_wap   <- apply(lc_pd, 1, \(v) cor(ave(v, pd$study, FUN = zs), wap_z))
+
+nominated <- conc |>
+  left_join(screen_wg |> transmute(gene, dam_t = t, dam_p = P.Value), by = "gene") |>
+  mutate(r_wap = unname(r_wap[gene]),
+         dam_agrees = sign(dam_t) == sign(stouffer) & dam_p < 0.05,
+         composition_flag = abs(r_wap) > 0.6)
+
+write_csv(nominated, file.path(out_dir, "explore_concordance.csv"))
+
+top_conc <- nominated |>
+  filter(fdr < 0.05, n_agree == 3) |>
+  arrange(desc(abs(stouffer)))
+
+c(all_three_fdr05 = nrow(top_conc),
+  plus_dam_level = sum(top_conc$dam_agrees, na.rm = TRUE),
+  plus_dam_not_composition = sum(top_conc$dam_agrees & !top_conc$composition_flag, na.rm = TRUE))
+
+top_conc |>
+  filter(dam_agrees, !composition_flag) |>
+  select(gene, direction, stouffer, fdr, TSC, OXTR, HFD, Met_NCD, Met_HFD, dam_t, r_wap) |>
+  mutate(across(where(is.numeric), \(x) signif(x, 2)))
+
+# Where do the earlier candidates fall?
+nominated |>
+  filter(gene %in% c("Slc27a4", "Mfsd2a", "Lipg", "Pla2g4a", "Limd1", "Btn1a1")) |>
+  select(gene, pattern, stouffer, fdr, a_TSC, a_OXTR, a_HFD, dam_t, r_wap) |>
+  mutate(across(where(is.numeric), \(x) signif(x, 2)))
+```
+
+```{r concord-plot, fig.width=8.5, fig.height=6.5}
+lab_genes <- c(top_conc$gene, "Slc27a4", "Mfsd2a", "Lipg", "Pla2g4a", "Limd1")
+
+nominated |>
+  mutate(tier = case_when(
+    fdr < 0.05 & n_agree == 3 & dam_agrees & !composition_flag ~ "Group + dam level",
+    fdr < 0.05 & n_agree == 3 ~ "Group level only",
+    .default = "Other")) |>
+  arrange(desc(tier == "Other")) |>
+  ggplot(aes(stouffer, dam_t)) +
+  geom_hline(yintercept = 0, colour = muted, linewidth = 0.3) +
+  geom_vline(xintercept = 0, colour = muted, linewidth = 0.3) +
+  geom_point(aes(colour = tier, size = tier)) +
+  ggrepel::geom_text_repel(data = \(d) filter(d, gene %in% lab_genes),
+                           aes(label = gene), size = 3.1, colour = ink,
+                           min.segment.length = 0, box.padding = 0.4, max.overlaps = 30) +
+  scale_colour_manual(values = c(`Group + dam level` = "#2a78d6",
+                                 `Group level only` = "#86b6ef", Other = "#dddcd7")) +
+  scale_size_manual(values = c(`Group + dam level` = 2.2, `Group level only` = 1.4, Other = 0.6)) +
+  labs(x = "Cross-model concordance with DHA (Stouffer z; + = moves with DHA)",
+       y = "Dam-level association, within group (t)",
+       colour = NULL, size = NULL,
+       title = "Genes that track milk DHA across TSC, OXTR and HFD",
+       subtitle = "Highlighted: FDR < 0.05 and same direction in all three models.\nDark: also dam-level p < 0.05 in the same direction and not a Wap (composition) correlate.") +
+  theme_nom + theme(legend.position = "top", legend.justification = "left")
+```
+
+```{r concord-heatmap, fig.width=8, fig.height=8}
+# Strongest same-direction-in-all-three genes, whether or not they pass FDR
+hm_genes <- nominated |> filter(n_agree == 3) |>
+  arrange(desc(abs(stouffer))) |> slice_head(n = 25) |> pull(gene)
+hm_genes <- unique(c(hm_genes, "Slc27a4", "Mfsd2a", "Lipg", "Pla2g4a", "Limd1"))
+
+hm <- nominated |>
+  filter(gene %in% hm_genes) |>
+  transmute(gene, stouffer,
+            `TSC KO\n(DHA ↑)` = a_TSC, `OXTR KO\n(DHA ↑)` = a_OXTR, `HFD\n(DHA ↓)` = a_HFD,
+            `Met NCD\n(DHA ≈)` = Met_NCD, `Met HFD\n(DHA ≈)` = Met_HFD,
+            `Dam level\n(t)` = dam_t) |>
+  pivot_longer(-c(gene, stouffer), names_to = "column", values_to = "z") |>
+  mutate(column = factor(column, levels = unique(column)),
+         gene = reorder(gene, stouffer))
+
+ggplot(hm, aes(column, gene, fill = pmax(pmin(z, 5), -5))) +
+  geom_tile(colour = "#fcfcfb", linewidth = 0.8) +
+  geom_text(aes(label = sprintf("%.1f", z)), size = 2.6, colour = ink) +
+  geom_vline(xintercept = c(3.5, 5.5), colour = ink2, linewidth = 0.4) +
+  scale_fill_gradient2(low = "#2a78d6", mid = "#f0efec", high = "#e34948",
+                       midpoint = 0, limits = c(-5, 5), name = "z") +
+  scale_x_discrete(position = "top") +
+  labs(x = NULL, y = NULL,
+       title = "Most concordant genes, model by model",
+       subtitle = "First three columns signed so red = moves with DHA. Metformin columns unsigned\n(DHA unchanged, so large values = off-target). Last column: TSC + HFD dam-level t.") +
+  theme_nom + theme(panel.grid = element_blank(), axis.text.x = element_text(size = 9))
+```

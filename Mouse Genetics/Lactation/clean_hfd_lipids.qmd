@@ -132,7 +132,8 @@ hfd_lipids <- fa_pct |>
 
 ## Quality flags
 
-The flags are for review, not automatic exclusion.
+The flags are for review, not automatic exclusion. `qc_fa` names the fatty
+acids a flag affects, so analyses drop a dam only for those outcomes.
 
 - **DHA near zero:** DHA below 0.05 mol%, more than 10× under any other dam,
   which suggests a missed peak (33B).
@@ -145,10 +146,14 @@ hfd_lipids <- hfd_lipids |>
     dha_molpct < 0.05 ~ "DHA near zero (missed peak?)",
     ara_molpct == 0 & c22_0_abs > 10 * median(c22_0_abs) ~
       "AA = 0 with high 22:0 (peak mis-assigned?)",
-    .default = NA_character_))
+    .default = NA_character_),
+    qc_fa = case_when(
+      str_starts(qc_flag, "DHA") ~ "dha",
+      str_starts(qc_flag, "AA")  ~ "ara;epa",   # 20:5 n-3 is also 0 in 26B
+      .default = NA_character_))
 
 hfd_lipids |> filter(!is.na(qc_flag)) |>
-  select(sample_id, group, dha_molpct, ara_molpct, c22_0_abs, qc_flag)
+  select(sample_id, group, dha_molpct, ara_molpct, epa_molpct, c22_0_abs, qc_flag, qc_fa)
 ```
 
 ## Write
@@ -158,7 +163,7 @@ out <- hfd_lipids |>
   transmute(sample_id, group,
             diet      = str_extract(group, "^[A-Z]+"),
             treatment = str_extract(group, "[A-Za-z]+$"),
-            batch, has_dam_id, note, qc_flag,
+            batch, has_dam_id, note, qc_flag, qc_fa,
             total_fat = total_fa_abs,       # nmol FA per 20 µL milk
             dha_molpct, dha_abs, total_fa_abs,
             ara_molpct, epa_molpct, la_molpct, oleate_molpct, palmitate_molpct) |>
@@ -171,7 +176,7 @@ out
 ```{r group-means}
 # Quick look: geometric mean DHA mol% by group, with and without flagged dams
 bind_rows(out |> mutate(set = "all"),
-          out |> filter(is.na(qc_flag)) |> mutate(set = "unflagged")) |>
+          out |> filter(!str_detect(coalesce(qc_fa, ""), "dha")) |> mutate(set = "DHA unflagged")) |>
   group_by(set, group) |>
   summarise(n = n(), dha_molpct = exp(mean(log(dha_molpct))),
             total_fa = mean(total_fa_abs), .groups = "drop")

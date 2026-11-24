@@ -1,6 +1,6 @@
 # Mammary *Lipg* / *Mfsd2a* expression and milk DHA: analysis plan
 
-*Status (30 Oct 2026): TSC is ready for individual-level analysis. OXTR is ready as a group-level contrast (RNA and milk come from different dams). See [Data status](#data-status).*
+*Status (24 Nov 2026): TSC and HFD are ready for individual-level analysis (HFD thinly paired); OXTR is ready as a group-level contrast. A first mouse-only look is in `explore_dha_associations.qmd`; see [Interim findings](#interim-findings-mouse-24-nov-2026). IMAGE-GDM is still needed.*
 
 ## Question
 
@@ -30,7 +30,7 @@ group-level contrast (see [Contrast-level analysis](#contrast-level-analysis-all
 | TSC | mouse | bulk tissue (GSE175620) | GC-MS | ↑ | **↑** | no change | 10 paired (5 KO, 5 WT) |
 | OXTR | mouse | snRNA → pseudobulk (GSE289680) | lipidomics | ↓ | mol% **↑**, absolute ↓ | no change | **not paired**: RNA 4 + 4; milk 5 KO + 6 flox (546 excluded) |
 | ATGL | mouse | **validation** (qPCR later) | lipidomics | ↓ | to sum | — | 3–4/group |
-| HFD | mouse | bulk tissue (GSE176118; HFD × metformin) | GC-MS | ↓ | ↓ | TBD | 4/group, 4 groups |
+| HFD | mouse | bulk tissue (GSE176118; HFD × metformin) | GC-MS | no change | ↓ (HFD), ≈ (metformin) | no change | RNA 4/group; 10 paired for DHA (NCD 4, NCD+Met 1, HFD 1, HFD+Met 4) |
 | WFD | mouse | **validation** (qPCR later) | GC-MS | ? | ↓ | — | 3–4/group |
 | Body fat | mouse | bulk tissue | GC-MS | TBD | TBD | TBD | 3–4/group |
 | IMAGE-GDM | human | milk-shed MECs | lipidomics + **plasma FA** | no change | ↓ with GDM, BMI and glucose | ↓ | ~20 GDM vs 20 control |
@@ -39,7 +39,9 @@ group-level contrast (see [Contrast-level analysis](#contrast-level-analysis-all
 - TSC raises DHA mol% with no change in *Mfsd2a*.
 - OXTR raises DHA mol% while total fat falls, with no change in *Mfsd2a*.
 - In IMAGE-GDM, GDM, BMI and glucose lower DHA with **no change in total fat**.
-- HFD lowers both total fat and DHA (as does ATGL, held out for validation).
+- HFD lowers DHA mol% about 2.7-fold without lowering total FA; metformin has
+  no effect on DHA under either diet. ATGL (held out for validation) lowers
+  both total fat and DHA.
 
 That spread is what lets "DHA-specific" genes be separated from "milk-fat output"
 genes.
@@ -51,8 +53,13 @@ genes.
 | Primary | *Lipg* | *LIPG* | Makes LPC-DHA from circulating phospholipid |
 | Primary | *Mfsd2a* | *MFSD2A* | Imports LPC-DHA |
 | Positive control | *Btn1a1* | *BTN1A1* | Should track total milk fat, **not** DHA |
+| Exploratory | *Slc27a4* | *SLC27A4* | FATP4, long-chain FA uptake; weak dam-level PUFA association in mouse |
+| Exploratory | *Pla2g4a* | *PLA2G4A* | cPLA2α; tracks DHA across models at group level, not between dams |
+| Exploratory | *Limd1* | *LIMD1* | Strongest dam-level DHA association in mouse; wrong direction in OXTR |
 
-Holm correction across the two primary genes, within each arm.
+Holm correction across the two primary genes, within each arm. The exploratory
+genes were nominated from the mouse data (see [Interim findings](#interim-findings-mouse-24-nov-2026))
+and are tested, not re-discovered, in IMAGE-GDM and the validation cohort.
 
 **What the OXTR snRNA shows about these genes:**
 - ***Mfsd2a* is luminal-epithelial.** It is in ~20% of MEC nuclei and absent
@@ -143,6 +150,12 @@ across all mice:
   perturbations. Adjusting for group within each study is a sensitivity analysis.
 - **Measures:** epithelial pseudobulk for snRNA. For bulk tissue, adjust for the
   epithelial fraction, deconvolved from the snRNA reference.
+- **Normalisation (decided 24 Nov 2026):** composition-robust size factors
+  (median-of-ratios, or TMM), never total counts. Milk-protein transcripts are
+  ~60% of bulk mammary libraries and their share differs between groups; with
+  total-count CPM this shifted every other gene by about ±0.15–0.18 log2 in a
+  direction that happened to match DHA (TSC KO up, HFD down), producing
+  spurious, one-sided genome-wide associations.
 
 Power: ~80% for a pooled r ≈ 0.5.
 
@@ -174,6 +187,22 @@ study. This is the only way OXTR enters.
   *Mfsd2a* change, so the contrast-level slope may be flat. If so, that points
   to supply-side DHA changes in the mouse models, which itself argues for the
   plasma-adjusted human arm as the cleaner test of uptake.
+
+### Cross-model concordance screen (discovery)
+
+The most general hypothesis is that a DHA-relevant gene moves **with milk DHA
+in every model that changes it**. Genome-wide, per study (all RNA samples):
+
+- limma-voom contrasts: TSC KO vs WT, OXTR KO vs flox (epithelial
+  pseudobulk), HFD vs NCD. Each moderated t → z, signed by the direction of the
+  DHA change (+, +, −), combined by Stouffer's method; BH FDR.
+- Genes that agree in two models and diverge in one are labelled by the outlier
+  ("all but HFD", etc.), since which model breaks may be informative.
+- Metformin contrasts (DHA unchanged) serve as a negative control.
+- Then checked at the dam level within groups (TSC + HFD) and against a *Wap*
+  composition flag. This shares samples with the group-level stage, so it is
+  a different question, not independent confirmation.
+- Ecological and exploratory: it nominates genes for IMAGE-GDM and qPCR.
 
 ### Combining the arms
 
@@ -224,6 +253,56 @@ and used afterwards to test its findings by qPCR on stored mammary tissue.
 - Influence diagnostics within the small mouse studies.
 - *Btn1a1* should track total fat, not DHA%.
 
+## Interim findings (mouse, 24 Nov 2026)
+
+From `explore_dha_associations.qmd` (TSC + HFD paired dams, OXTR at group
+level; median-of-ratios normalisation). Exploratory; bulk tissue not yet
+adjusted for epithelial fraction.
+
+**Milk DHA**
+- DHA mol% log ratio: TSC KO +0.33 (p = 0.05), OXTR KO +0.51 (p = 0.01),
+  HFD −1.00 (p = 0.0003, with milk batch as a covariate), metformin ≈ 0 under
+  either diet.
+
+**Primary genes: no support yet**
+- *Mfsd2a*: null at the dam level (within-group r ≈ 0.04–0.10) and in every
+  group contrast; no consistent direction across models.
+- *Lipg*: null (within-group r ≈ 0.25, p = 0.19).
+- *Btn1a1* (positive control) does not track total fat as expected in bulk
+  tissue; likely confounded by composition.
+
+**Cross-model concordance screen**
+- Of ~8,300 genes expressed in all three models, 4 agree in all three at
+  FDR < 0.05: *Ptgs1* (COX-1), *Man2b1* and *Faah* against DHA, *Pon3* with DHA.
+  None holds at the dam level; *Ptgs1* and *Man2b1* track *Wap* (composition);
+  *Faah* also moves with metformin.
+- No uptake or transport gene passes.
+
+**Exploratory candidates**
+- *Pla2g4a*: tracks DHA at group level (TSC +0.73, p = 0.002; HFD −0.70;
+  OXTR +0.27) but not between dams within group (r ≈ −0.13). Partly
+  stromal/immune in snRNA. Too lowly expressed in HFD to pass screen filters.
+- *Slc27a4* (FATP4): within-group dam-level r = 0.47 (p = 0.048), tracking
+  long-chain PUFA generally (LA 0.59, DHA 0.48) and against palmitate; no
+  group-level signal. Epithelial-enriched (9% of MEC nuclei). Its earlier,
+  stronger support was the normalisation artefact.
+- *Limd1*: strongest dam-level gene (within-group t ≈ 4.8) but opposite
+  direction in OXTR.
+
+**OXTR lipid classes (group level)**
+- KO milk keeps the same absolute phospholipid DHA (PC-DHA ×1.0, PE-DHA ×1.5,
+  LPE-DHA ×1.4) while total PC/PE/LPE fall 2–4×, so DHA's share of each class
+  rises 3–5× (p ≤ 0.005). TG-DHA falls (×0.5) with total TG.
+- Only 20–22-carbon PUFA rise (DHA +0.73, AA +0.53 log2); LA and EPA fall.
+- Epithelial *Slc27a4*, *Mfsd2a*, *Lipg* and *Pla2g4a* do not change.
+- **LPC-DHA is at the detection limit** (detected in 3/6 flox, 3/5 KO;
+  0.005–0.09 nmol/mL) and should not be used as an outcome in this panel.
+
+**Interpretation so far:** milk DHA differences across these mouse models are
+not accompanied by consistent changes in mammary uptake-gene expression. That
+fits peripheral supply driving them, and puts the weight on the
+plasma-adjusted IMAGE-GDM arm as the test of uptake.
+
 ## Data status
 
 Mouse data are built from public sources by `get_geo_data.qmd`; `data_check.qmd`
@@ -271,9 +350,11 @@ reports readiness.
 - **HFD × metformin:** RNA is built (GSE176118, 16 libraries, 4 per group,
   PND16). Milk GC-MS for 23 dams over two batches (2017, 2021), cleaned by
   `clean_hfd_lipids.qmd` into `data/HFD/lipids.csv`.
-  - Geometric mean DHA mol% (unflagged): NCD 0.60 (n = 10), NCD + Met 0.72
-    (3), HFD 0.26 (4), HFD + Met 0.32 (4). HFD lowers DHA mol% about 2.3-fold
-    without lowering total FA.
+  - DHA mol%, labelled dams only: HFD lowers it ~2.7-fold (log ratio −1.00,
+    p = 0.0003, milk batch as covariate); metformin has no effect. The
+    unlabelled 2017 samples (`Ctrl 1–4`, `Met 1`) are excluded from group
+    contrasts; QC flags drop a value only for the fatty acid affected
+    (`qc_fa`).
   - Flags: 33B has near-zero DHA (missed peak?); 26B has AA = 0 with high 22:0
     (mis-assigned peak?). Five 2017 samples (`Ctrl 1–4`, `Met 1`) have no dam
     ID; Ctrl 1 and 2 have HFD-like DHA (0.24, 0.32).
@@ -302,7 +383,9 @@ reports readiness.
 3. ~~Are the elevated-BMI and elevated-glucose groups part of the GDM cohort?~~
    Yes: all three are IMAGE-GDM, so BMI and glucose are covariates in Arm 1.
 4. Which glucose measure to use in IMAGE-GDM (fasting, OGTT 2-h, HbA1c)?
-5. Do the lipidomics panels include PE-DHA or TG-DHA species?
+5. ~~Do the lipidomics panels include PE-DHA or TG-DHA species?~~ OXTR: yes
+   (PE-, LPE-, TG- and DG-DHA); LPC-DHA is at the detection limit. Check the
+   IMAGE-GDM and ATGL panels.
 
 ## Possible extensions
 
